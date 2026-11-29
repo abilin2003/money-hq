@@ -33,8 +33,9 @@ export function txEditor(ctx, t, rerender, opts = {}) {
   // Your own entries: the amount, date and account can be corrected too. Balances are always worked out from
   // the lines, so they follow straight away; the other half of a move is kept in step.
   const own = t.source === 'manual' || !String(t.source || '').startsWith('import:');
-  const amountIn = own ? h('input', { class: 'input money', inputmode: 'decimal', value: (Math.abs(t.amount_pence) / 100).toFixed(2), 'aria-label': 'Amount' }) : null;
-  const dateIn = own ? h('input', { class: 'input', type: 'date', value: t.date, 'aria-label': 'Date' }) : null;
+  const pairLocked = Boolean(t.transfer_pair_id); // one half of a move: amount and date can't be changed safely (see below)
+  const amountIn = own ? h('input', { class: 'input money', inputmode: 'decimal', value: (Math.abs(t.amount_pence) / 100).toFixed(2), 'aria-label': 'Amount', disabled: pairLocked }) : null;
+  const dateIn = own ? h('input', { class: 'input', type: 'date', value: t.date, 'aria-label': 'Date', disabled: pairLocked }) : null;
   const accIn = own ? h('select', { class: 'input', 'aria-label': t.amount_pence < 0 ? 'Paid with' : 'Into' }, ctx.ref.accounts.filter((a) => a.is_active !== false || a.id === t.account_id).map((a) => h('option', { value: a.id, selected: a.id === t.account_id }, a.name))) : null;
   const pair = t.transfer_pair_id ? txById[t.transfer_pair_id] : null;
   // A payment that cleared someone's IOU: its amount is what was paid back, so it can't change (undo the repayment on IOUs first).
@@ -49,6 +50,7 @@ export function txEditor(ctx, t, rerender, opts = {}) {
       const p = parsePence(amountIn.value);
       if (!p || p <= 0) { alertLine(save, amountIn.value.trim() && p === null ? `“${amountIn.value.trim()}” isn’t an amount. Type it in numbers, e.g. 4.50.` : 'Type the amount, e.g. 4.50.', amountIn); return; }
       if (!isIsoDate(dateIn.value)) { alertLine(save, 'Choose a real date.', dateIn); return; }
+      if (pairLocked && (p !== Math.abs(t.amount_pence) || dateIn.value !== t.date)) { alertLine(save, `This is one half of a move between your accounts. Its amount and date are locked for now, because changing one half and then the other can’t yet be done as a single safe step. Delete the move (both halves go) and add it again to change them.`, amountIn); return; }
       if (p !== Math.abs(t.amount_pence) && clearsIous.length) { alertLine(save, `This payment cleared ${clearsIous.length === 1 ? 'an IOU' : `${clearsIous.length} IOUs`}, so its amount can’t change. Undo the repayment on the IOUs page first.`, amountIn); return; }
       if (p !== Math.abs(t.amount_pence)) {
         const ok = checkSplitChange(mySplits, -t.amount_pence, { total: p });
@@ -64,23 +66,12 @@ export function txEditor(ctx, t, rerender, opts = {}) {
     save.disabled = true;
     try {
       const saved = await updateTransaction(t.id, { ...(choice || {}), ...line, note: note.value.trim() || null, tag: tag.value.trim() || null, ...readFund(savings, t.amount_pence < 0), status: choice || t.status === 'reviewed' ? 'reviewed' : t.status });
-      if (pair && (line.amount_pence !== undefined || line.date)) {
-        const mirror = {};
-        if (line.amount_pence !== undefined) mirror.amount_pence = -line.amount_pence;
-        if (line.date) mirror.date = line.date;
-        try { ctx.replace(enrich(await updateTransaction(pair.id, mirror), ctx.ref)); } catch (err) {
-          // The other half didn't save: put this one back as it was, so the two halves never disagree.
-          const back = { amount_pence: t.amount_pence, date: t.date, raw_description: t.raw_description, account_id: t.account_id, note: t.note, tag: t.tag };
-          try { await updateTransaction(t.id, back); } catch { /* reported below */ }
-          throw new Error(`Not saved: the other half of the move couldn’t be changed (${err.message}). Nothing was changed.`);
-        }
-      }
       ctx.replace(enrich(saved, ctx.ref));
       rerender();
     } catch (err) { save.disabled = false; alertLine(save, /^Not saved/.test(err.message) ? err.message : `Not saved: ${err.message}`); }
   } }, 'Save');
 
-  const parts = [h('div', { class: 'edit-grid' }, descIn), own ? h('div', { class: 'edit-grid' }, amountIn, dateIn, accIn) : h('p', { class: 'muted small', style: { margin: 0 } }, 'This line came from a bank statement, so its amount, date and account stay as the bank has them. You can change its description, category and notes.'), h('div', { class: 'edit-grid' }, kind, note, tag), h('div', { class: 'explain-btns' }, save, opts.onCancel ? h('button', { class: 'btn', type: 'button', onclick: opts.onCancel }, 'Cancel') : null), pair ? h('p', { class: 'muted small', style: { margin: 0 } }, `A move: the other half is ${formatPence(Math.abs(pair.amount_pence))} ${pair.amount_pence > 0 ? 'into' : 'out of'} ${pair.accountName}. Changing the amount or date here changes both.`) : null].filter(Boolean);
+  const parts = [h('div', { class: 'edit-grid' }, descIn), own ? h('div', { class: 'edit-grid' }, amountIn, dateIn, accIn) : h('p', { class: 'muted small', style: { margin: 0 } }, 'This line came from a bank statement, so its amount, date and account stay as the bank has them. You can change its description, category and notes.'), h('div', { class: 'edit-grid' }, kind, note, tag), h('div', { class: 'explain-btns' }, save, opts.onCancel ? h('button', { class: 'btn', type: 'button', onclick: opts.onCancel }, 'Cancel') : null), pair ? h('p', { class: 'muted small', style: { margin: 0 } }, `A move: the other half is ${formatPence(Math.abs(pair.amount_pence))} ${pair.amount_pence > 0 ? 'into' : 'out of'} ${pair.accountName}. Its amount and date are locked for now (they must change together, which can’t be done as one safe step yet).`) : null].filter(Boolean);
   if (t.amount_pence < 0) parts.push(h('label', { class: 'field' }, 'Paid for by (savings count in total spending, not this cycle’s budget)', savings));
 
   // ---- split (money out only)

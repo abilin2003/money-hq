@@ -117,6 +117,7 @@ export function reviewFields(ctx, t, init = {}, why = {}) {
     if (!v.kind) return 'Choose the type.';
     if (needsCategory(v.kind) && !v.category_id) return 'Choose a category.';
     if (!v.pence || v.pence <= 0) return 'Type the amount, e.g. 12.50.';
+    if (t.transfer_pair_id && (v.pence !== Math.abs(t.amount_pence) || v.date !== t.date)) return 'This is one half of a move between your accounts. Its amount and date are locked for now, because changing one half and then the other can’t yet be done as a single safe step. Delete the move (both halves go) and add it again to change them.';
     if (!v.date) return 'Choose the date.';
     if (v.splits.some((s) => !s.name || !s.pence)) return 'Write who owes you like “Ben 20, Dad 12.50”.';
     if (v.splits.reduce((a, s) => a + s.pence, 0) > v.pence) return 'Friends can’t owe more than the whole amount.';
@@ -135,12 +136,7 @@ export async function saveReviewed(ctx, t, v, { note } = {}) {
   const patch = buildPatch(t, { ...v, note: note ?? v.note });
   const saved = enrich(await updateTransaction(t.id, patch), ctx.ref);
   ctx.replace(saved);
-  if (t.transfer_pair_id && (patch.amount_pence !== undefined || patch.date)) {
-    const mirror = {};
-    if (patch.amount_pence !== undefined) mirror.amount_pence = -patch.amount_pence;
-    if (patch.date) mirror.date = patch.date;
-    ctx.replace(enrich(await updateTransaction(t.transfer_pair_id, mirror), ctx.ref));
-  }
+  // (The other half of a move is never written separately: its amount and date are locked, see problem().)
   for (const s of v.kind === 'spend' ? v.splits : []) {
     const person = ctx.ref.people.find((p) => p.name.toLowerCase() === s.name.toLowerCase()) || await addPerson(s.name);
     if (!ctx.ref.people.some((p) => p.id === person.id)) ctx.ref.people.push(person);

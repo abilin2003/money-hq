@@ -135,16 +135,21 @@ test.describe('editing', () => {
 });
 
 test.describe('linked records stay consistent', () => {
-  test('changing a move’s amount changes both halves, so both balances and net worth stay right', async ({ page }) => {
+  // Changing one half and then the other is two separate writes, so it can't be guaranteed all-or-nothing:
+  // the amount and date of a move are locked until it can be done as one database step.
+  test('a move’s amount and date are locked, so its two halves can never disagree; other changes still save', async ({ page }) => {
     await seed(data());
     await signIn(page);
     await page.goto('/#transactions');
     const r = await edit(page, 'To bank');
-    await r.getByLabel('Amount', { exact: true }).fill('400.00');
+    await expect(r.getByLabel('Amount', { exact: true })).toBeDisabled();
+    await expect(r.getByLabel('Date', { exact: true })).toBeDisabled();
+    await expect(r.locator('.tx-details')).toContainText('locked for now');
+    await r.getByLabel('Note', { exact: true }).fill('For Christmas');
     await r.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(async () => (await fakeState()).transactions.find((t) => t.id === ID.inn).amount_pence).toBe(40000);
+    await expect.poll(async () => (await fakeState()).transactions.find((t) => t.id === ID.out).note).toBe('For Christmas');
     const db = await fakeState();
-    expect(db.transactions.find((t) => t.id === ID.out).amount_pence).toBe(-40000);
+    expect([db.transactions.find((t) => t.id === ID.out).amount_pence, db.transactions.find((t) => t.id === ID.inn).amount_pence]).toEqual([-30000, 30000]);
   });
 
   test('a move can’t be turned into something else (the other half would be left behind)', async ({ page }) => {
