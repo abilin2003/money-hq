@@ -3,6 +3,8 @@ import { h } from '../ui/dom.js';
 import { cycleFor, cycleList, cycleName } from '../lib/cycles.js';
 import { pageLabel } from '../ui/sections.js';
 import { head, shortDay, dayLabel, inCycle, txRow } from '../ui/parts.js';
+import { formatPence } from '../lib/money.js';
+import { filterTransactions, newestFirst, page, TYPE_FILTERS } from '../lib/txfilter.js';
 import { txEditor } from './tx-editor.js';
 import { reopenCycle } from '../lib/data.js';
 import { paydaysOf, usualDay } from './state.js';
@@ -50,27 +52,65 @@ export function overviewPage(ctx, rerender, param) {
   return overviewView(ctx, c, { finished: true, actions: [add, closeBtn, imp], notice });
 }
 
-// Analytics → Transactions: every line in the period you've picked (the same selector as Spending), searchable,
-// and each one opens to change it or split it. Older, archived lines are included.
+// Analytics → Transactions, the hub: every line from every account in the period you've picked (the same selector
+// as Spending), newest first, with search (name, account, note, amount) and filters (account, category, type).
+// Tap a line for its details and an Edit button. Your search and filters are kept while you move around, so you
+// come back to the same list. Long histories show a page at a time. Older, archived lines are included.
+const PAGE = 100;
 export function transactionsPage(ctx, param, rerender) {
   const { sel } = readState(ctx, param);
   const info = periodInfo(ctx);
   const per = resolvePeriod(sel, info);
-  const q = (ctx.txSearch || '').toLowerCase();
-  const list = info.rows.filter((t) => t.date >= per.from && t.date <= per.to && (!q || `${t.raw_description} ${t.category || ''} ${t.note || ''} ${t.tag || ''}`.toLowerCase().includes(q)));
-  const search = h('input', { class: 'input', type: 'search', value: ctx.txSearch || '', placeholder: 'Search shop, category, note or tag', 'aria-label': 'Search transactions', onchange: (e) => { ctx.txSearch = e.target.value; rerender(); } });
+  const f = ctx.txFilters || (ctx.txFilters = { search: '', account: '', category: '', kind: '', shown: PAGE });
+  const inPeriod = info.rows.filter((t) => t.date >= per.from && t.date <= per.to);
+  const list = newestFirst(filterTransactions(inPeriod, f));
+  const view = page(list, f.shown);
+  const set = (patch) => { Object.assign(f, patch, { shown: PAGE }); rerender(); };
+  const search = h('input', { class: 'input', type: 'search', value: f.search, placeholder: 'Search shop, account, note, category or amount', 'aria-label': 'Search transactions', onchange: (e) => set({ search: e.target.value.trim() }) });
+  const sel2 = (label, value, options, key) => h('label', { class: 'field tx-filter' }, label,
+    h('select', { class: 'input', 'aria-label': label, onchange: (e) => set({ [key]: e.target.value }) }, h('option', { value: '' }, 'All'), options.map(([v, l]) => h('option', { value: v, selected: v === value }, l))));
+  const accounts = ctx.ref.accounts.filter((a) => a.is_active !== false).map((a) => [a.id, a.name]);
+  const categories = [...new Set(inPeriod.map((t) => t.category).filter(Boolean))].sort().map((c) => [c, c]);
+  const active = Boolean(f.search || f.account || f.category || f.kind);
   const groups = new Map();
-  for (const t of list) { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); }
+  for (const t of view.rows) { if (!groups.has(t.date)) groups.set(t.date, []); groups.get(t.date).push(t); }
   const row = (t) => {
-    const d = h('details', { class: 'txd', ontoggle: () => { if (d.open && d.childElementCount === 1) d.append(txEditor(ctx, t, rerender)); } }, h('summary', null, txRow(t)));
+    const d = h('details', { class: 'txd', ontoggle: () => { if (d.open && d.childElementCount === 1) d.append(txDetails(ctx, t, rerender)); } }, h('summary', null, txRow(t)));
     return d;
   };
   return h('div', { class: 'page' },
-    head('Transactions', `${list.length} line${list.length === 1 ? '' : 's'} in ${per.label}${q ? ' matching your search' : ''}. Tap one to change it or split it.`, h('a', { href: '#import', class: 'btn primary tap' }, 'Import statements')),
+    head('Transactions', `${list.length} line${list.length === 1 ? '' : 's'} in ${per.label}${active ? ' matching your search and filters' : ''}, newest first. Tap one for its details.`, h('a', { href: '#import', class: 'btn primary tap' }, 'Import statements')),
     periodBar(ctx, 'transactions', per, info),
     h('div', { class: 'searchbar' }, search),
+    h('div', { class: 'tx-filters' }, sel2('Account', f.account, accounts, 'account'), sel2('Category', f.category, categories, 'category'), sel2('Type', f.kind, TYPE_FILTERS, 'kind'),
+      active ? h('button', { class: 'linkbtn', type: 'button', onclick: () => { Object.assign(f, { search: '', account: '', category: '', kind: '', shown: PAGE }); rerender(); } }, 'Clear filters') : null),
     h('section', { class: 'card', 'aria-label': 'Transactions' },
-      list.length ? [...groups].map(([date, txs]) => h('div', { class: 'txgroup' }, h('h3', null, dayLabel(date)), txs.map(row))) : h('p', { class: 'muted', style: { margin: 0 } }, q ? 'Nothing matches that search.' : 'No transactions in this period.')));
+      list.length ? [...groups].map(([date, txs]) => h('div', { class: 'txgroup' }, h('h3', null, dayLabel(date)), txs.map(row))) : h('p', { class: 'muted', style: { margin: 0 } }, active ? 'Nothing matches. Try fewer filters.' : 'No transactions in this period.'),
+      view.more ? h('button', { class: 'btn', type: 'button', style: { marginTop: '12px' }, onclick: () => { f.shown += PAGE; rerender(); } }, `Show ${Math.min(PAGE, view.more)} more (${view.more} left)`) : null));
+}
+
+// A line's full details, with Edit. Editing happens in place, in the list, so the search and filters stay put.
+function txDetails(ctx, t, rerender) {
+  const byId = Object.fromEntries(ctx.all.map((x) => [x.id, x]));
+  const other = t.transfer_pair_id ? byId[t.transfer_pair_id] : null;
+  const owed = ctx.ref.splits.filter((s) => s.transaction_id === t.id);
+  const kv = (k, v) => (v ? h('div', null, h('span', { class: 'muted' }, k), h('span', null, v)) : null);
+  const box = h('div', { class: 'tx-details' });
+  const show = (editing) => {
+    box.replaceChildren(
+      h('div', { class: 'stats' },
+        kv('Date', `${dayLabel(t.date)} ${t.date.slice(0, 4)}`), kv('Counts in', t.cycle_date && t.cycle_date !== t.date ? `the cycle of ${dayLabel(t.cycle_date)}` : null),
+        kv('Amount', `${t.amount_pence > 0 ? '+' : '−'}${formatPence(Math.abs(t.amount_pence))}`), kv('Account', t.accountName),
+        kv('Type', (TYPE_FILTERS.find(([k]) => k === t.kind) || [, t.kind])[1]), kv('Category', t.category ? `${t.category}${t.bucket ? ` (${t.bucket})` : ''}` : null),
+        kv('Note', t.note), kv('Tag', t.tag), kv('Status', t.status === 'needs_review' ? 'Waiting in your inbox' : 'Approved'),
+        kv('Other half of the move', other ? `${other.amount_pence > 0 ? 'into' : 'out of'} ${other.accountName}, ${formatPence(Math.abs(other.amount_pence))}` : null),
+        kv('IOUs', owed.length ? owed.map((s) => `${ctx.ref.people.find((p) => p.id === s.person_id)?.name || 'Someone'} ${formatPence(s.amount_pence)}${s.settled_by_transaction_id ? ' (paid back)' : ''}`).join(', ') : null),
+        kv('From the bank', t.bank ? `${t.bank.description} · ${formatPence(Math.abs(t.bank.amount_pence))} · ${dayLabel(t.bank.date)}` : null)),
+      editing ? txEditor(ctx, t, rerender, { onCancel: () => show(false) })
+        : h('div', { class: 'explain-btns' }, h('button', { class: 'btn primary', type: 'button', onclick: () => show(true) }, 'Edit')));
+  };
+  show(false);
+  return box;
 }
 
 const COMING = {};
