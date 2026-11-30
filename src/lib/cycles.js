@@ -5,14 +5,25 @@ import { addDays, dayDiff, weekday, daysInMonth, isIsoDate } from './dates.js';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const pad = (n) => String(n).padStart(2, '0');
 
-// The next payday after `fromIso`: the usual day of next month, moved back to Friday if it's a weekend.
-export function predictPayday(fromIso, usualDay = 24) {
-  let y = +fromIso.slice(0, 4);
-  let m = +fromIso.slice(5, 7) + 1;
-  if (m > 12) { m = 1; y += 1; }
+// The payday in a month: the usual day (or the month's last day), moved back to Friday if it's a weekend. That
+// can land in the month before (the 1st on a Sunday is paid on Friday the 30th).
+function paydayIn(y, m, usualDay) {
   let d = `${y}-${pad(m)}-${pad(Math.min(usualDay, daysInMonth(y, m)))}`;
   while (weekday(d) === 0 || weekday(d) === 6) d = addDays(d, -1);
   return d;
+}
+// The next payday after `fromIso`: next month's payday, or the one after if that would be under two weeks away
+// (a weekend or an early payment moved it). Always later than `fromIso`, so a cycle is never empty or endless.
+const MIN_GAP = 15;
+export function predictPayday(fromIso, usualDay = 24) {
+  let y = +fromIso.slice(0, 4);
+  let m = +fromIso.slice(5, 7);
+  for (;;) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    const d = paydayIn(y, m, usualDay);
+    if (dayDiff(fromIso, d) >= MIN_GAP) return d;
+  }
 }
 
 // The cycle holding `dateIso`. Returns { start, end, next, predicted, totalDays, dayNumber, daysLeft }.
@@ -24,9 +35,14 @@ export function cycleFor(dateIso, paydays = [], usualDay = 24) {
     if (d <= dateIso) start = d;
     else { next = d; break; }
   }
-  if (!start) {
+  if (!start && !dates.length) {
+    // No paydays typed in yet: every cycle runs from one predicted payday to the next, so cycles never overlap.
+    start = paydayIn(+dateIso.slice(0, 4), +dateIso.slice(5, 7), usualDay);
+    while (start > dateIso) start = predictPrevious(start, usualDay);
+    while (predictPayday(start, usualDay) <= dateIso) start = predictPayday(start, usualDay);
+  } else if (!start) {
     // Before the first known payday: step back from it by predictions until we cover the date.
-    start = dates[0] || `${dateIso.slice(0, 7)}-01`;
+    start = dates[0];
     while (start > dateIso) { const prev = predictPrevious(start, usualDay); next = start; start = prev; }
   }
   const predicted = !next;
@@ -39,13 +55,16 @@ export function cycleFor(dateIso, paydays = [], usualDay = 24) {
   return { start, end, next, predicted, totalDays, dayNumber, daysLeft: totalDays - dayNumber };
 }
 
+// The payday before `iso` (always earlier than it).
 function predictPrevious(iso, usualDay) {
   let y = +iso.slice(0, 4);
-  let m = +iso.slice(5, 7) - 1;
-  if (m < 1) { m = 12; y -= 1; }
-  let d = `${y}-${pad(m)}-${pad(Math.min(usualDay, daysInMonth(y, m)))}`;
-  while (weekday(d) === 0 || weekday(d) === 6) d = addDays(d, -1);
-  return d;
+  let m = +iso.slice(5, 7);
+  for (;;) {
+    m -= 1;
+    if (m < 1) { m = 12; y -= 1; }
+    const d = paydayIn(y, m, usualDay);
+    if (dayDiff(d, iso) >= MIN_GAP) return d;
+  }
 }
 
 // Paydays to use for cycle boundaries: the ones you entered, plus your real salary dates from before the first

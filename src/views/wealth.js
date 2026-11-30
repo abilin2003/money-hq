@@ -107,7 +107,8 @@ export function wealthPage(ctx, rerender) {
     saveAll.disabled = true; saveAll.textContent = 'Saving…';
     try {
       for (const x of todo) {
-        const snap = await addSnapshot(x.a.id, date.value || ctx.today, Math.abs(parsePence(x.el.value)));
+        const p = parsePence(x.el.value);
+        const snap = await addSnapshot(x.a.id, date.value || ctx.today, x.a.type === 'credit_card' ? Math.abs(p) : p); // a minus means overdrawn
         ctx.ref.snapshots = [...ctx.ref.snapshots.filter((s) => s.id !== snap.id && !(s.account_id === snap.account_id && s.date === snap.date)), snap].sort((p, q) => p.date.localeCompare(q.date));
       }
       ctx.wealthSaved = `${todo.length} balance${todo.length === 1 ? '' : 's'} saved for ${shortDay(date.value || ctx.today)}.`;
@@ -117,7 +118,7 @@ export function wealthPage(ctx, rerender) {
   const bulk = h('section', { class: 'card', 'aria-labelledby': 'wu', id: 'update' },
     h('div', { class: 'ch' }, h('h2', { id: 'wu' }, 'Update balances'), h('label', { class: 'small muted', style: { display: 'flex', alignItems: 'center', gap: '8px' } }, 'As of', date)),
     h('p', { class: 'muted small', style: { marginTop: 0 } }, 'Type today’s balance from each app, leave the ones you haven’t checked blank, then save them all at once. For the credit card, type what you owe.'),
-    h('div', { class: 'bulkgrid' }, inputs.map(({ a, el }) => h('label', { class: 'bulkrow' }, h('span', null, a.name, h('br'), h('span', { class: `small ${a.stale ? 'warn' : 'muted'}` }, a.last ? `${formatPence(Math.abs(a.last.balance_pence))}, ${ago(a.last.date, ctx.today)}` : 'never')), el))),
+    h('div', { class: 'bulkgrid' }, inputs.map(({ a, el }) => h('label', { class: 'bulkrow' }, h('span', null, a.name, h('br'), h('span', { class: `small ${a.stale ? 'warn' : 'muted'}` }, a.last ? `${formatPence(a.type === 'credit_card' ? Math.abs(a.last.balance_pence) : a.last.balance_pence)}, ${ago(a.last.date, ctx.today)}` : 'never')), el))),
     h('div', { class: 'chips' }, saveAll, ctx.wealthSaved ? h('span', { class: 'good small', role: 'status' }, ctx.wealthSaved) : null));
   ctx.wealthSaved = null;
 
@@ -125,7 +126,7 @@ export function wealthPage(ctx, rerender) {
   const row = (a) => {
     const now = a.type === 'credit_card' ? cardOwed(a, ctx.ref.snapshots, ctx.all, ctx.today) : balanceNow(a, ctx.ref.snapshots, ctx.transactions, ctx.today);
     const status = a.last ? (now.status === 'verified' ? 'verified' : a.stale ? 'stale' : 'verified') : 'not verified';
-    const estimate = now.status === 'estimated' && now.pence !== null && (!a.last || now.pence !== Math.abs(a.last.balance_pence)) ? h('span', { class: 'muted small' }, kindTag('estimated'), ` about ${formatPence(Math.abs(now.pence))} ${a.type === 'credit_card' ? 'owed' : 'now'}${now.since && a.last ? `, after ${now.since} line${now.since === 1 ? '' : 's'} since` : a.type === 'credit_card' && now.since ? ` (purchases since ${shortDay(now.since)})` : ''}`) : null;
+    const estimate = now.status === 'estimated' && now.pence !== null && (!a.last || now.pence !== Math.abs(a.last.balance_pence)) ? h('span', { class: 'muted small' }, kindTag('estimated'), ` about ${formatPence(Math.abs(now.pence))} ${a.type === 'credit_card' ? (now.pence < 0 ? 'in credit' : 'owed') : 'now'}${now.since && a.last ? `, after ${now.since} line${now.since === 1 ? '' : 's'} since` : a.type === 'credit_card' && now.since ? ` (purchases since ${shortDay(now.since)})` : ''}`) : null;
     // Lines for this account still waiting in the inbox: not counted in the balance until you approve them.
     const waiting = balanceNow(a, ctx.ref.snapshots, ctx.transactions, ctx.today).pending;
     const pendingLine = waiting.count ? h('span', { class: 'small warn' }, `${waiting.count} line${waiting.count === 1 ? '' : 's'} in your inbox (${waiting.pence < 0 ? '−' : '+'}${formatPence(Math.abs(waiting.pence))}) not counted yet`) : null;

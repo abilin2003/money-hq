@@ -9,7 +9,7 @@ import { dayDiff } from '../lib/dates.js';
 import { peopleBalances } from '../lib/analytics.js';
 import { allocateRepayment, repaymentCandidates } from '../lib/ious.js';
 import { head, shortDay, alertLine } from '../ui/parts.js';
-import { settleSplit, settlePartOfSplit, updateTransaction, addTransaction, enrich, saveAccount } from '../lib/data.js';
+import { settleSplit, settlePartOfSplit, updateTransaction, addTransaction, deleteTransaction, updateSplit, enrich, saveAccount } from '../lib/data.js';
 
 export function peoplePage(ctx, rerender) {
   const txById = Object.fromEntries(ctx.all.map((t) => [t.id, t]));
@@ -48,21 +48,29 @@ export function peoplePage(ctx, rerender) {
       if (!use && !into.value) { alertLine(confirm, 'Choose the account it went into.'); return; }
       if (!date.value) { alertLine(confirm, 'Choose the date.'); return; }
       confirm.disabled = true; confirm.textContent = 'Saving…';
+      // A repayment is several saves (the payment, then each IOU it clears). If one fails, the ones already made
+      // are undone, so you're never left with money counted as paid back while the IOU still shows as owed.
+      const splitsBefore = ctx.ref.splits;
+      const allBefore = ctx.all;
+      const settledNow = [];
+      let tx = null;
+      let created = false;
       try {
-        let tx;
         if (use) {
           // The payment you already have becomes this repayment (and leaves the inbox if it was waiting there).
           tx = enrich(await updateTransaction(use.id, { kind: 'repayment', category_id: null, status: 'reviewed', note: [use.note, note.value.trim()].filter(Boolean).join(' · ') || null }), ctx.ref);
+          tx.before = { kind: use.kind, category_id: use.category_id ?? null, status: use.status, note: use.note ?? null };
           ctx.replace(tx);
         } else {
           // Cash: the first time, a Cash account is set up for you (paying cash into the bank later is a Move).
           let intoId = into.value;
           if (intoId === '__cash') { const cash = await saveAccount({ name: 'Cash', type: 'cash', institution: null, import_format: 'manual' }); ctx.ref.accounts = [...ctx.ref.accounts, cash]; intoId = cash.id; }
           tx = enrich(await addTransaction({ account_id: intoId, date: date.value, amount_pence: pence, raw_description: `${p.name}: paid back`, kind: 'repayment', category_id: null, note: note.value.trim() || null }), ctx.ref);
+          created = true;
           ctx.add(tx);
           ctx.lastRepayAccount = intoId;
         }
-        for (const id of plan.settle) { const saved = await settleSplit(id, tx.id); ctx.ref.splits = ctx.ref.splits.map((x) => (x.id === saved.id ? saved : x)); }
+        for (const id of plan.settle) { const saved = await settleSplit(id, tx.id); settledNow.push(id); ctx.ref.splits = ctx.ref.splits.map((x) => (x.id === saved.id ? saved : x)); }
         if (plan.partial) {
           const split = ctx.ref.splits.find((x) => x.id === plan.partial.id);
           const [done, left] = await settlePartOfSplit(split, tx.id, plan.partial.paid, plan.partial.rest);
@@ -72,7 +80,21 @@ export function peoplePage(ctx, rerender) {
         st.done = `${p.name} paid back ${formatPence(pence)}.${plan.owedAfter ? ` Still owes ${formatPence(plan.owedAfter)}.` : ' All settled.'}`;
         ctx.refresh();
         rerender();
-      } catch (err) { confirm.disabled = false; confirm.textContent = 'Confirm'; alertLine(confirm, err.message); }
+      } catch (err) {
+        let undone = true;
+        if (tx) {
+          try {
+            for (const id of settledNow) await updateSplit(id, { settled_by_transaction_id: null });
+            if (created) await deleteTransaction(tx.id);
+            else await updateTransaction(tx.id, tx.before);
+          } catch { undone = false; }
+        }
+        ctx.ref.splits = splitsBefore;
+        ctx.all = allBefore;
+        ctx.refresh();
+        confirm.disabled = false; confirm.textContent = 'Confirm';
+        alertLine(confirm, undone ? `${err.message} Nothing was saved, so you can try again.` : `${err.message} Part of it may have been saved: reload the page to see where it stands before trying again.`);
+      }
     } }, 'Confirm');
     return h('div', { class: 'repay-form' },
       h('p', { class: 'small', style: { margin: '0 0 8px' } }, `${p.name} owes ${formatPence(p.owed)}. Change the amount if they paid part of it.`),

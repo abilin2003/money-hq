@@ -52,21 +52,34 @@ export function buildImportPlan(files, rules, existing = []) {
   const knownRefs = new Set(existing.flatMap((t) => [t.bank?.ref, t.ref]).filter(Boolean));
   const yours = live.filter((t) => isLoose(t) && !t.bank).map((t) => ({ ...t })); // your entries not yet verified (copies: marked as used below)
   const imported = live.filter((t) => !isLoose(t));
+  const byPrint = new Map(imported.map((t) => [t.fingerprint, t]));
 
   for (const file of files) {
     let parsed;
     try { parsed = parseBankFile(file.text); } catch (err) { fileInfo.push({ name: file.name, error: err.message }); continue; }
     const withPrints = addFingerprints(parsed.rows);
-    for (const r of withPrints) {
+    const exact = withPrints.map((r) => knownPrints.has(r.fingerprint) || Boolean(r.ref && knownRefs.has(r.ref)));
+    // The same bank line exported again with a slightly different description, or from a different kind of export
+    // (e.g. the Revolut app export after the statement, whose dates can be a day apart): same account, amount and
+    // shop. Each line already imported stands for one new line only, exact matches claim theirs first, and only
+    // another export format may be a day out, so a coffee bought every day at the same price is never mistaken for
+    // yesterday's (it used to be dropped as a duplicate).
+    const source = `import:${parsed.bank}`;
+    const claimed = new Set(withPrints.filter((r, i) => exact[i]).map((r) => byPrint.get(r.fingerprint)).filter(Boolean));
+    const sameLine = new Array(withPrints.length).fill(false);
+    for (const gap of [0, 1]) {
+      withPrints.forEach((r, i) => {
+        if (exact[i] || sameLine[i]) return;
+        const t = imported.find((x) => !claimed.has(x) && (gap === 0 || x.source !== source) && x.account === r.account && x.amount_pence === r.amount_pence && Math.abs(dayDiff(x.date, r.date)) === gap && shopKey(x.raw_description) === shopKey(r.raw_description));
+        if (t) { claimed.add(t); sameLine[i] = true; }
+      });
+    }
+    withPrints.forEach((r, i) => {
       const c = classify(r, rules);
-      let duplicate = null;
-      if (knownPrints.has(r.fingerprint) || (r.ref && knownRefs.has(r.ref))) duplicate = 'already imported';
-      // The same bank line from a different kind of export (e.g. a Revolut statement after the app export):
-      // same account, amount and shop, a day apart at most.
-      else if (imported.some((t) => t.account === r.account && t.amount_pence === r.amount_pence && Math.abs(dayDiff(t.date, r.date)) <= 1 && shopKey(t.raw_description) === shopKey(r.raw_description))) duplicate = 'already imported (another file)';
+      const duplicate = exact[i] ? 'already imported' : sameLine[i] ? 'already imported (another file)' : null;
       if (!duplicate) { knownPrints.add(r.fingerprint); if (r.ref) knownRefs.add(r.ref); }
       rows.push({ ...r, ...c, suggested: c.status, duplicate, file: file.name, group: groupKeyOf(r) });
-    }
+    });
     const dates = parsed.rows.map((r) => r.date).sort();
     fileInfo.push({ name: file.name, bank: parsed.bank, account: parsed.account, rows: parsed.rows.length, from: dates[0] || '', to: dates[dates.length - 1] || '', skipped: parsed.skipped, unreadable: parsed.unreadable });
     // Only a bank's own file can say what's missing (your own list is typed entries too).

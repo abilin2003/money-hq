@@ -13,12 +13,12 @@ export function parseDate(input) {
   const s = String(input ?? '').trim();
   let m;
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return toIso(+m[1], +m[2] - 1, +m[3]);
-  if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/))) {
+  if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)/))) {
     let y = +m[3];
     if (y < 100) y += 2000;
     return toIso(y, +m[2] - 1, +m[1]);
   }
-  if ((m = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3,4})[A-Za-z]*[\s,-]+(\d{2,4})/))) {
+  if ((m = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3,4})[A-Za-z]*[\s,-]+(\d{4}|\d{2})(?!\d)/))) {
     let y = +m[3];
     if (y < 100) y += 2000;
     const month = MONTHS[m[2].toLowerCase()];

@@ -35,29 +35,40 @@ export function cashPosition({ accounts, snapshots, txs, today, billsDue = 0, re
   return { status: rows.every((r) => r.status === 'verified') ? 'verified' : 'estimated', rows, missing, total, available: total - billsDue - reserve, oldest: rows.map((r) => r.verifiedDate).sort()[0], pending };
 }
 
-// What you owe on a credit card. With a typed-in balance: that, plus purchases since, minus repayments since.
-// Without one: purchases since the last repayment Money HQ can see (an estimate; type the balance to verify).
-// A repayment is money out of another account that names the card (e.g. "CAPITAL ONE"), or money into the card.
+// What you owe on a credit card. With a typed-in balance: that, plus purchases since, minus refunds and repayments
+// since (a card can end up in credit: then the figure is negative). Without one: purchases less refunds since the
+// last repayment Money HQ can see (an estimate; type the balance to verify).
+// Every line on the card itself counts (money out = more owed, money in = less owed). A repayment seen only on the
+// bank side (money out that names the card, e.g. "CAPITAL ONE", not linked as a move) counts too, unless the card's
+// own statement already shows that payment arriving (same amount within a week), so it's never taken off twice.
+const SAME_PAYMENT_DAYS = 7;
 export function cardOwed(card, snapshots, txs, today) {
   const key = normKey(card.institution || card.name);
-  // A bank-side repayment counts only when the card side wasn't recorded too (a paired move has both halves:
-  // the card side is the one counted, so the payment is never taken off twice).
-  const isRepayment = (t) => (t.account_id !== card.id && t.amount_pence < 0 && t.kind === 'transfer' && !t.transfer_pair_id && key && ` ${normKey(t.raw_description)} `.includes(` ${key} `))
-    || (t.account_id === card.id && t.amount_pence > 0 && t.kind !== 'refund');
   // Lines still waiting in the inbox don't count until you approve them.
-  const approved = txs.filter((t) => t.status !== 'needs_review' && !t.archived);
-  txs = approved;
-  const isPurchase = (t) => t.account_id === card.id && t.amount_pence < 0 && t.status !== 'needs_review';
+  txs = txs.filter((t) => t.status !== 'needs_review' && !t.archived);
+  const onCard = txs.filter((t) => t.account_id === card.id);
+  const bankSide = txs.filter((t) => t.account_id !== card.id && t.amount_pence < 0 && t.kind === 'transfer' && !t.transfer_pair_id && key && ` ${normKey(t.raw_description)} `.includes(` ${key} `));
+  // Pair each bank-side payment with an unpaired payment arriving on the card (one to one, nearest date first).
+  const cardIn = onCard.filter((t) => t.amount_pence > 0 && t.kind !== 'refund' && !t.transfer_pair_id).map((t) => ({ t, used: false }));
+  const bankOnly = bankSide.filter((b) => {
+    const m = cardIn.filter((c) => !c.used && c.t.amount_pence === -b.amount_pence && Math.abs(dayDiff(b.date, c.t.date)) <= SAME_PAYMENT_DAYS)
+      .sort((x, y) => Math.abs(dayDiff(b.date, x.t.date)) - Math.abs(dayDiff(b.date, y.t.date)))[0];
+    if (m) { m.used = true; return false; }
+    return true;
+  });
+  const isRepayment = (t) => (t.account_id === card.id && t.amount_pence > 0 && t.kind !== 'refund') || bankOnly.includes(t);
   const last = lastSnapshot(card.id, snapshots);
   if (last) {
-    const after = txs.filter((t) => t.date > last.date);
-    const pence = last.balance_pence + after.filter(isPurchase).reduce((a, t) => a - t.amount_pence, 0) - after.filter(isRepayment).reduce((a, t) => a + Math.abs(t.amount_pence), 0);
-    const fresh = !after.some((t) => isPurchase(t) || isRepayment(t)) && dayDiff(last.date, today) <= FRESH_DAYS;
-    return { status: fresh ? 'verified' : 'estimated', pence: Math.max(0, pence), since: last.date };
+    const cardAfter = onCard.filter((t) => t.date > last.date);
+    const bankAfter = bankOnly.filter((t) => t.date > last.date);
+    const pence = last.balance_pence - cardAfter.reduce((a, t) => a + t.amount_pence, 0) - bankAfter.reduce((a, t) => a + Math.abs(t.amount_pence), 0);
+    const fresh = !cardAfter.length && !bankAfter.length && dayDiff(last.date, today) <= FRESH_DAYS;
+    return { status: fresh ? 'verified' : 'estimated', pence, since: last.date };
   }
-  const since = txs.filter(isRepayment).map((t) => t.date).sort().pop() || null;
-  const purchases = txs.filter((t) => isPurchase(t) && (!since || t.date > since));
-  return { status: purchases.length ? 'estimated' : 'unknown', pence: purchases.reduce((a, t) => a - t.amount_pence, 0), since, count: purchases.length };
+  const since = [...onCard, ...bankOnly].filter(isRepayment).map((t) => t.date).sort().pop() || null;
+  const lines = onCard.filter((t) => (t.amount_pence < 0 || t.kind === 'refund') && (!since || t.date > since));
+  const purchases = lines.filter((t) => t.amount_pence < 0);
+  return { status: purchases.length ? 'estimated' : 'unknown', pence: Math.max(0, -lines.reduce((a, t) => a + t.amount_pence, 0)), since, count: purchases.length };
 }
 
 // ---------------------------------------------------------------- the card repayment on payday

@@ -30,13 +30,13 @@ export function addPage(ctx, rerender) {
   for (const t of recent.slice(0, 150)) counts.set(t.category_id, (counts.get(t.category_id) || 0) + 1);
   const topCats = [...counts].sort((a, b) => b[1] - a[1]).map(([id]) => ctx.ref.categories.find((c) => c.id === id && c.is_active)).filter(Boolean).slice(0, 6);
   const amount = h('input', { class: 'input money big-input', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autofocus: true, enterkeyhint: 'next' });
-  const where = h('input', { class: 'input', placeholder: st.type === 'in' ? 'Who from, e.g. Kevin' : 'Where, e.g. Tesco', 'aria-label': 'Where', list: st.type === 'out' ? 'shop-list' : null, autocomplete: 'off', enterkeyhint: 'next',
+  const where = h('input', { class: 'input', placeholder: st.type === 'in' ? 'Who from, e.g. Kevin' : st.type === 'move' ? 'What for, e.g. Savings' : 'Where, e.g. Tesco', 'aria-label': st.type === 'in' ? 'From' : st.type === 'move' ? 'What for (optional)' : 'Where', list: st.type === 'out' ? 'shop-list' : null, autocomplete: 'off', enterkeyhint: 'next',
     onchange: () => { const k = where.value.trim().toLowerCase(); const c = lastCat.get(k); if (st.type === 'out' && c && !cat.value) { cat.value = c; markChips(); } const a = lastAcc.get(k); if (a && paidTouched === false) { paid.value = a; } } });
   let paidTouched = false;
   const cat = h('select', { class: 'input', id: 'add-cat', 'aria-label': 'Category' }, h('option', { value: '' }, st.type === 'out' ? 'Category…' : 'What is it?'),
     st.type === 'out' ? ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => c.is_active && c.bucket_id === b.id).map((c) => h('option', { value: c.id }, c.name))))
       : st.type === 'in' ? [['repayment', 'A friend paying me back'], ['income', 'Income'], ['refund', 'Refund']].map(([v, l]) => h('option', { value: v }, l)) : null);
-  const paid = h('select', { class: 'input', 'aria-label': 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
+  const paid = h('select', { class: 'input', 'aria-label': st.type === 'in' ? 'Into' : st.type === 'move' ? 'From account' : 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
   const others = ctx.ref.accounts.filter((a) => a.is_active !== false);
   const toAcc = h('select', { class: 'input', 'aria-label': 'To account' }, h('option', { value: '' }, 'Choose the account…'), others.map((a) => h('option', { value: a.id, selected: a.id === st.moveTo }, a.name)));
   toAcc.addEventListener('change', () => { st.moveTo = toAcc.value; });

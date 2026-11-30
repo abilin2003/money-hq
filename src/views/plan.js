@@ -185,7 +185,7 @@ function cardHint(ctx) {
   if (!card) return null;
   const o = cardOwed(card, ctx.ref.snapshots || [], ctx.all, ctx.today);
   if (o.status === 'unknown') return null;
-  return h('p', { class: 'muted small', style: { marginTop: 0 } }, kindTag(o.status), ` ${card.name}: about ${formatPence(o.pence)} to repay${o.since ? ` (purchases since ${shortDay(o.since)})` : ''}. Repaying it is a transfer, not spending: the purchases were already counted when you made them. Type the card’s balance on Wealth to verify it.`);
+  return h('p', { class: 'muted small', style: { marginTop: 0 } }, kindTag(o.status), ` ${card.name}: ${o.pence < 0 ? `nothing to repay (about ${formatPence(-o.pence)} in credit)` : `about ${formatPence(o.pence)} to repay`}${o.since ? ` (purchases since ${shortDay(o.since)})` : ''}. Repaying it is a transfer, not spending: the purchases were already counted when you made them. Type the card’s balance on Wealth to verify it.`);
 }
 
 // Under the card repayment line: where its amount comes from, and a warning if the card's statement for that

@@ -14,7 +14,7 @@ import { ago } from '../lib/planning.js';
 
 const TYPE = { current: 'Current account', credit_card: 'Credit card', savings: 'Savings', isa: 'ISA', investment: 'Investments', pension: 'Pension' };
 const tagOf = (b) => (b.status === 'unknown' ? 'not verified' : b.status);
-const shown = (b) => (b.value === null ? 'Not entered' : b.isDebt ? (b.pence ? `${formatPence(b.pence)} owed` : formatPence(0)) : formatPence(b.pence));
+const shown = (b) => (b.value === null ? 'Not entered' : b.isDebt ? (b.pence > 0 ? `${formatPence(b.pence)} owed` : b.pence < 0 ? `${formatPence(-b.pence)} in credit` : formatPence(0)) : formatPence(b.pence));
 const subOf = (b, today) => (b.status === 'unknown' ? 'Type a balance to start'
   : b.status === 'verified' ? `Verified ${shortDay(b.verifiedDate)}`
     : b.verifiedDate ? `From ${shortDay(b.verifiedDate)} + ${b.since} line${b.since === 1 ? '' : 's'}` : 'From purchases since the last repayment');
@@ -143,8 +143,8 @@ export function accountPage(ctx, rerender, id) {
     head(a.name, `${TYPE[a.type] || a.type}${a.institution && a.institution !== a.name ? ` · ${a.institution}` : ''}`, backButton(ctx, { fallback: '#wealth', fallbackLabel: 'Wealth' })),
     st.saved ? h('p', { class: 'chip', role: 'status' }, st.saved) : null,
     h('section', { class: 'card acct-head' },
-      h('p', { class: 'm-label' }, debt ? 'You owe' : 'Balance now', kindTag(tagOf(b))),
-      h('div', { class: 'pos-figure display' }, b.pence === null ? 'Not entered' : debt ? formatPence(b.pence) : `${b.pence < 0 ? '−' : ''}${formatPence(Math.abs(b.pence))}`),
+      h('p', { class: 'm-label' }, debt ? (b.pence < 0 ? 'Card in credit' : 'You owe') : 'Balance now', kindTag(tagOf(b))),
+      h('div', { class: 'pos-figure display' }, b.pence === null ? 'Not entered' : debt ? formatPence(Math.abs(b.pence)) : `${b.pence < 0 ? '−' : ''}${formatPence(Math.abs(b.pence))}`),
       h('p', { class: 'pos-sub' }, b.verifiedDate ? `Verified ${formatPence(Math.abs(b.verifiedPence))}${debt ? ' owed' : ''} on ${shortDay(b.verifiedDate)} (${ago(b.verifiedDate, ctx.today)})` : 'No balance typed in yet: type today’s below to start tracking it.'),
       since.length ? h('p', { class: 'muted small' }, `Since then: ${formatPence(inSince)} in, ${formatPence(outSince)} out, over ${since.length} line${since.length === 1 ? '' : 's'}.`) : null,
       b.pending.count ? h('p', { class: 'warn small' }, `${b.pending.count} line${b.pending.count === 1 ? '' : 's'} in your inbox (${b.pending.pence < 0 ? '−' : '+'}${formatPence(Math.abs(b.pending.pence))}) not counted yet. `, h('a', { href: '#inbox' }, 'Review')) : null),
