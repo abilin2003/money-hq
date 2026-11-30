@@ -15,7 +15,7 @@ const KINDS_IN = [['kind:repayment', 'A friend paying me back'], ['kind:income',
 
 export function choiceSelect(ctx, t, label = 'What is it?') {
   const groups = ctx.ref.buckets.map((b) => h('optgroup', { label: t.amount_pence < 0 ? b.name : `Refund: ${b.name}` },
-    ctx.ref.categories.filter((c) => c.is_active && c.bucket_id === b.id).map((c) => h('option', { value: `cat:${c.id}`, selected: c.id === t.category_id && ['spend', 'refund'].includes(t.kind) }, c.name))));
+    ctx.ref.categories.filter((c) => (c.is_active || c.id === t.category_id) && c.bucket_id === b.id).map((c) => h('option', { value: `cat:${c.id}`, selected: c.id === t.category_id && ['spend', 'refund'].includes(t.kind) }, c.is_active ? c.name : `${c.name} (archived)`))));
   const kinds = (t.amount_pence < 0 ? KINDS_OUT : KINDS_IN).map(([v, l]) => h('option', { value: v, selected: v === `kind:${t.kind}` && !t.category_id }, l));
   return h('select', { class: 'input', 'aria-label': label }, h('option', { value: '' }, 'Choose…'), h('optgroup', { label: 'Not spending' }, kinds), ...groups);
 }

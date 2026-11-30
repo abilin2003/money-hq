@@ -79,7 +79,7 @@ export function reviewFields(ctx, t, init = {}, why = {}) {
   const accSel = h('select', { class: 'input', 'aria-label': out ? 'Paid with' : 'Into' }, ctx.ref.accounts.filter((a) => a.is_active !== false).map((a) => h('option', { value: a.id, selected: a.id === v0.account_id }, a.name)));
   const kindSel = h('select', { class: 'input', 'aria-label': 'Type' }, h('option', { value: '' }, 'Choose…'), KINDS[out ? 'out' : 'in'].map(([k, l]) => h('option', { value: k, selected: k === v0.kind }, l)));
   const catSel = h('select', { class: 'input', 'aria-label': 'Category' }, h('option', { value: '' }, 'Choose…'),
-    ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => c.is_active && c.bucket_id === b.id).map((c) => h('option', { value: c.id, selected: c.id === v0.category_id }, c.name)))));
+    ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => (c.is_active || c.id === v0.category_id) && c.bucket_id === b.id).map((c) => h('option', { value: c.id, selected: c.id === v0.category_id }, c.is_active ? c.name : `${c.name} (archived)`)))));
   const fundSel = fundSelect(ctx, { fromSavings: v0.from_savings, fundId: v0.fund_id });
   const tagIn = h('input', { class: 'input', value: v0.tag, 'aria-label': 'For (tag)', placeholder: 'e.g. Bulgaria holiday' });
   const splitIn = h('input', { class: 'input', value: splitsText(v0.splits), 'aria-label': 'Who owes you', placeholder: 'e.g. Ben 20, Dad 12.50', list: 'people-list' });

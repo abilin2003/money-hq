@@ -5,6 +5,7 @@ import { isIsoDate } from '../lib/dates.js';
 import { cycleFor, cycleName } from '../lib/cycles.js';
 import { head, shortDay, alertLine } from '../ui/parts.js';
 import { saveSettings, saveAccount, exportAll, restoreAll } from '../lib/data.js';
+import { categoriesCard } from './categories.js';
 import { encryptText, decryptText, isEncryptedBackup } from '../lib/crypto.js';
 
 const TYPES = [['current', 'Current account'], ['savings', 'Savings'], ['credit_card', 'Credit card'], ['isa', 'ISA'], ['investment', 'Investments'], ['pension', 'Pension'], ['cash', 'Cash']];
@@ -83,6 +84,7 @@ export function settingsPage(ctx, rerender) {
       dayRows,
       h('div', { class: 'edit-grid', style: { marginTop: '10px' } }, newDay, addDay, h('label', { class: 'field' }, 'Usual payday when one isn’t entered', usual))),
     h('section', { class: 'card', 'aria-labelledby': 'ac' }, h('h2', { id: 'ac' }, 'Accounts'), accRows, h('div', { class: 'edit-grid', style: { marginTop: '10px' } }, accName, accType, accAdd)),
+    categoriesCard(ctx, rerender),
     h('section', { class: 'card', 'aria-labelledby': 'bk' },
       h('h2', { id: 'bk' }, 'Backups'),
       h('p', { class: 'muted small', style: { marginTop: 0 } }, 'Everything is in your Supabase database. A backup is a copy for safekeeping; keep it outside the money-hq folder.'),

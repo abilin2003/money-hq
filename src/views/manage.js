@@ -45,7 +45,7 @@ export function managePage(ctx, rerender) {
       h('div', { class: 'planrow', style: { gridTemplateColumns: 'minmax(0,1fr) auto' } }, h('span', { class: 'muted small' }, 'Leftover on payday'), sel),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: essential.includes(b.name), onchange: (e) => saveExtra({ extra: { essential_buckets: e.target.checked ? [...new Set([...essential, b.name])] : essential.filter((x) => x !== b.name) } }, e.target) }), 'Essential spending (for Analytics)'),
       b.description ? h('p', { class: 'muted small', style: { marginTop: 0 } }, b.description) : null,
-      cats.map(catRow), add);
+      h('p', { class: 'muted small', style: { margin: 0 } }, `${cats.length} categor${cats.length === 1 ? 'y' : 'ies'} in this bucket. `, h('a', { href: '#settings' }, 'Add, rename, move or archive them in Settings → Categories')));
   });
 
   // ---- reserve
