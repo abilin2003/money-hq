@@ -1,5 +1,6 @@
 // Editing one transaction: what it is, a note, a tag, splitting it with friends (only your share counts as
 // spending), and linking money in to an IOU it pays back.
+import { payFromAccounts, receiveAccounts, checkMoneyOut } from '../lib/spend-accounts.js';
 import { h } from '../ui/dom.js';
 import { formatPence, parsePence } from '../lib/money.js';
 import { equalShares, suggestIouMatches } from '../lib/analytics.js';
@@ -36,7 +37,7 @@ export function txEditor(ctx, t, rerender, opts = {}) {
   const pairLocked = Boolean(t.transfer_pair_id); // one half of a move: amount and date can't be changed safely (see below)
   const amountIn = own ? h('input', { class: 'input money', inputmode: 'decimal', value: (Math.abs(t.amount_pence) / 100).toFixed(2), 'aria-label': 'Amount', disabled: pairLocked }) : null;
   const dateIn = own ? h('input', { class: 'input', type: 'date', value: t.date, 'aria-label': 'Date', disabled: pairLocked }) : null;
-  const accIn = own ? h('select', { class: 'input', 'aria-label': t.amount_pence < 0 ? 'Paid with' : 'Into' }, ctx.ref.accounts.filter((a) => a.is_active !== false || a.id === t.account_id).map((a) => h('option', { value: a.id, selected: a.id === t.account_id }, a.name))) : null;
+  const accIn = own ? h('select', { class: 'input', 'aria-label': t.amount_pence < 0 ? 'Paid with' : 'Into' }, (t.amount_pence < 0 ? payFromAccounts(ctx.ref.accounts, t.account_id) : receiveAccounts(ctx.ref.accounts, t.account_id)).map((a) => h('option', { value: a.id, selected: a.id === t.account_id }, a.name))) : null;
   const pair = t.transfer_pair_id ? txById[t.transfer_pair_id] : null;
   // A payment that cleared someone's IOU: its amount is what was paid back, so it can't change (undo the repayment on IOUs first).
   const clearsIous = ctx.ref.splits.filter((s) => s.settled_by_transaction_id === t.id);
@@ -60,6 +61,7 @@ export function txEditor(ctx, t, rerender, opts = {}) {
       if (dateIn.value !== t.date) line.date = dateIn.value;
       if (accIn.value !== t.account_id) {
         if (pair && accIn.value === pair.account_id) { alertLine(save, 'A move needs two different accounts.', accIn); return; }
+        { const m = checkMoneyOut(ctx.ref.accounts, accIn.value, t.amount_pence); if (m) { alertLine(save, m, accIn); return; } }
         line.account_id = accIn.value;
       }
     }

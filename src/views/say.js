@@ -1,6 +1,7 @@
 // "Say several": speak (or type) a few purchases in one go, check each one as an editable card, then save the
 // ones you approve. The words are read with fixed rules (src/lib/interpret.js): anything not said is left
 // empty and marked "to confirm", never filled in by a guess. Nothing is saved until you press Save.
+import { payFromAccounts, receiveAccounts, checkMoneyOut } from '../lib/spend-accounts.js';
 import { h } from '../ui/dom.js';
 import { formatPence, parsePence } from '../lib/money.js';
 import { shortDay, alertLine } from '../ui/parts.js';
@@ -88,7 +89,7 @@ Or paste a list, one per line:
     const desc = h('input', { class: 'input', value: t.description || '', placeholder: 'Where or what', 'aria-label': 'Where or what', onchange: (e) => { t.description = e.target.value; rerender(); } });
     const cat = h('select', { class: 'input', 'aria-label': 'Category', onchange: (e) => { t.category_id = e.target.value || null; rerender(); } }, catOptions(t.category_id));
     const acc = h('select', { class: 'input', 'aria-label': out ? 'Paid with' : 'Into', onchange: (e) => { t.account_id = e.target.value || null; rerender(); } },
-      h('option', { value: '' }, 'To confirm'), accounts.map((a) => h('option', { value: a.id, selected: a.id === t.account_id }, a.name)));
+      h('option', { value: '' }, 'To confirm'), (out ? payFromAccounts(ctx.ref.accounts, t.account_id) : accounts).map((a) => h('option', { value: a.id, selected: a.id === t.account_id }, a.name)));
     const fund = fundSelect(ctx, { fromSavings: t.from_savings, fundId: t.fund_id });
     fund.addEventListener('change', () => { Object.assign(t, readFund(fund)); rerender(); });
     const split = h('input', { class: 'input', value: t.splitText || '', placeholder: 'e.g. Ben 20, Dad 12.50', 'aria-label': 'Who owes you', list: 'people-list', onchange: (e) => { t.splitText = e.target.value; t.splits = parseSplitsText(e.target.value); rerender(); } });

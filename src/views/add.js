@@ -1,6 +1,7 @@
 // Quick add (phone): amount, type, where, category, paid with, split, note. One tap from the home screen.
 // Made for thumbs: your most-used categories are one tap, "Where" suggests recent shops and fills in the
 // category you used there last, the account you paid with last time is remembered, and Save stays on screen.
+import { payFromAccounts, receiveAccounts, checkMoneyOut } from '../lib/spend-accounts.js';
 import { h } from '../ui/dom.js';
 import { parsePence } from '../lib/money.js';
 import { addDays } from '../lib/dates.js';
@@ -35,7 +36,7 @@ export function addPage(ctx, rerender) {
   const cat = h('select', { class: 'input', id: 'add-cat', 'aria-label': 'Category' }, h('option', { value: '' }, st.type === 'out' ? 'Category…' : 'What is it?'),
     st.type === 'out' ? ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => c.is_active && c.bucket_id === b.id).map((c) => h('option', { value: c.id }, c.name))))
       : st.type === 'in' ? [['repayment', 'A friend paying me back'], ['income', 'Income'], ['refund', 'Refund']].map(([v, l]) => h('option', { value: v }, l)) : null);
-  const paid = h('select', { class: 'input', 'aria-label': 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, ctx.ref.accounts.filter((a) => a.is_active !== false).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
+  const paid = h('select', { class: 'input', 'aria-label': 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
   const others = ctx.ref.accounts.filter((a) => a.is_active !== false);
   const toAcc = h('select', { class: 'input', 'aria-label': 'To account' }, h('option', { value: '' }, 'Choose the account…'), others.map((a) => h('option', { value: a.id, selected: a.id === st.moveTo }, a.name)));
   toAcc.addEventListener('change', () => { st.moveTo = toAcc.value; });

@@ -2,6 +2,7 @@
 // counts in, account, type, category (and so its bucket), the savings fund that paid, a tag, who owes you, and a
 // note. Used by "Edit & approve" and by "Explain in my own words". The bank's own record (t.bank) is never
 // edited: it's shown, and you're warned when what you approve differs from it.
+import { payFromAccounts, receiveAccounts, checkMoneyOut } from '../lib/spend-accounts.js';
 import { h } from '../ui/dom.js';
 import { formatPence, parsePence } from '../lib/money.js';
 import { shortDay } from '../ui/parts.js';
@@ -76,7 +77,7 @@ export function reviewFields(ctx, t, init = {}, why = {}) {
   const cycleSel = h('select', { class: 'input', 'aria-label': 'Counts in pay cycle' },
     h('option', { value: '' }, `${cycleName(own)} cycle (its own date)`),
     options.map(([c, label]) => h('option', { value: c.start, selected: Boolean(v0.cycle_date) && v0.cycle_date >= c.start && v0.cycle_date <= c.end }, label)));
-  const accSel = h('select', { class: 'input', 'aria-label': out ? 'Paid with' : 'Into' }, ctx.ref.accounts.filter((a) => a.is_active !== false).map((a) => h('option', { value: a.id, selected: a.id === v0.account_id }, a.name)));
+  const accSel = h('select', { class: 'input', 'aria-label': out ? 'Paid with' : 'Into' }, (out ? payFromAccounts(ctx.ref.accounts, v0.account_id) : receiveAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === v0.account_id }, a.name)));
   const kindSel = h('select', { class: 'input', 'aria-label': 'Type' }, h('option', { value: '' }, 'Choose…'), KINDS[out ? 'out' : 'in'].map(([k, l]) => h('option', { value: k, selected: k === v0.kind }, l)));
   const catSel = h('select', { class: 'input', 'aria-label': 'Category' }, h('option', { value: '' }, 'Choose…'),
     ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => (c.is_active || c.id === v0.category_id) && c.bucket_id === b.id).map((c) => h('option', { value: c.id, selected: c.id === v0.category_id }, c.is_active ? c.name : `${c.name} (archived)`)))));

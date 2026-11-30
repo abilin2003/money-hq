@@ -1,5 +1,10 @@
 // Reading and saving your data in Supabase. RLS means every query only ever touches your own rows.
 import { supabase } from './supabase.js';
+import { checkMoneyOut } from './spend-accounts.js';
+
+// The accounts as last loaded or saved, so the writers below can refuse money going out of a pension.
+let knownAccounts = [];
+const guardOut = (accountId, amount) => { const m = checkMoneyOut(knownAccounts, accountId, amount); if (m) throw new Error(m); };
 
 const must = ({ data, error }, what) => {
   if (error) throw new Error(`Couldn't ${what}: ${error.message}`);
@@ -36,6 +41,7 @@ export async function loadEverything() {
     supabase.from('balance_snapshots').select(SNAP_COLUMNS).order('date').then((r) => must(r, 'load balances')),
     supabase.from('goals').select(GOAL_COLUMNS).order('priority').then((r) => must(r, 'load goals')),
   ]);
+  knownAccounts = accounts;
   const ref = { settings, accounts, buckets, categories, cycles, budgets, rules, bills, funds, people, splits, snapshots, goals };
   return { ref, all: txs.map((t) => enrich(t, ref)) };
 }
@@ -154,12 +160,14 @@ const GOAL_COLUMNS = 'id, name, target_pence, target_date, account_id, sinking_f
 // A transaction typed in by hand (quick add). Its fingerprint is unique, so it never collides with a bank line;
 // when the bank file arrives later, the importer matches it loosely (same account and amount, within 3 days).
 export async function addTransaction(t) {
+  guardOut(t.account_id, t.amount_pence);
   const id = crypto.randomUUID();
   return must(await supabase.from('transactions').insert({ id, status: 'reviewed', source: 'manual', fingerprint: `manual|${id}`, ...t }).select(TX_COLUMNS).single(), 'save the transaction');
 }
 // A move between your own accounts, recorded as both halves (money out of one, into the other) linked together,
 // so both balances change and net worth doesn't. t: { from, to, date, amount_pence (> 0), raw_description, note }.
 export async function addTransfer(t) {
+  guardOut(t.from, -t.amount_pence);
   const outId = crypto.randomUUID(); const inId = crypto.randomUUID();
   const base = { kind: 'transfer', status: 'reviewed', source: 'manual', date: t.date, raw_description: t.raw_description, note: t.note || null };
   const rows = [
@@ -178,6 +186,7 @@ export async function deleteTransaction(id) {
 // A purchase and the IOUs it creates, saved together by one database function (all or nothing). Returns the saved
 // purchase, its IOUs and anyone newly added to your people.
 export async function addPurchaseWithIous(tx, ious) {
+  guardOut(tx.account_id, tx.amount_pence);
   const id = must(await supabase.rpc('add_purchase_with_ious', { tx, ious }), 'save the purchase and IOUs');
   const [saved, splits, people] = await Promise.all([
     supabase.from('transactions').select(TX_COLUMNS).eq('id', id).single().then((r) => must(r, 'load the purchase')),
@@ -214,7 +223,9 @@ export async function addSnapshot(accountId, date, balance_pence) {
 export async function saveAccount(account) {
   const { id, ...rest } = account;
   const q = id ? supabase.from('accounts').update(rest).eq('id', id) : supabase.from('accounts').insert(rest);
-  return must(await q.select('id, name, type, institution, is_active').single(), 'save the account');
+  const saved = must(await q.select('id, name, type, institution, is_active').single(), 'save the account');
+  knownAccounts = knownAccounts.some((x) => x.id === saved.id) ? knownAccounts.map((x) => (x.id === saved.id ? saved : x)) : [...knownAccounts, saved];
+  return saved;
 }
 export async function saveGoal(goal) {
   const { id, ...rest } = goal;
