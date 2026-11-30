@@ -9,8 +9,7 @@ created, changed or deleted, no migration was applied anywhere, and nothing was 
 **Ready for everyday use, with minor known limitations**, once this branch is merged. The audit found and fixed
 three critical and four high-severity money problems (wrong card balances, an overdrawn balance saved as
 positive, statement imports silently dropping habit purchases, half-saved IOU repayments and an app freeze).
-Each now has a regression test. One open question needs your decision (QA-09, below): what a balance you type in
-today includes. It's a choice of rule, not a crash or a data loss.
+Each now has a regression test. Three database changes are prepared and waiting for your approval (QA-07, QA-09, QA-15, see "Follow-up review").
 
 ## What was run
 
@@ -61,47 +60,54 @@ everyday problem; **Low** polish. "Test" names the regression test that failed b
 | QA-04 | High | Pay cycles | With a usual payday of the 1st (or 2nd), a weekend could make the next predicted payday the same day: the app froze for good. | **Fixed.** Unit QA-04, scenarios E |
 | QA-05 | Medium | Pay cycles | With no paydays typed in, cycles ran from the 1st to the next payday (about two months) and overlapped, so a day's spending counted in two cycles. | **Fixed.** Unit QA-05, scenarios E |
 | QA-06 | Critical | Wealth | Wealth → Update balances saved every balance as positive: an overdrawn −£45.50 became +£45.50. | **Fixed.** Browser QA-06 |
-| QA-07 | High | IOUs | Recording a repayment is several saves. If a later one failed, the repayment stayed but the IOU stayed open (counted twice in net worth; trying again added a second repayment). A failed part payment could also lose what was still owed. | **Fixed:** undone on failure, with a clear message. Browser QA-07 (two failure points) |
+| QA-07 | High | IOUs | Recording a repayment is several saves. If a later one failed, the repayment stayed but the IOU stayed open (counted twice in net worth; trying again added a second repayment). A failed part payment could also lose what was still owed. | **Mitigated** (best-effort undo, browser QA-07); a true database transaction is prepared for approval (below) |
 | QA-08 | Medium | IOUs | Deleting a recorded repayment reopened the IOU in the database, but the screen showed it as paid until a reload. | **Fixed.** Browser QA-08 |
-| QA-09 | High (decision) | Balances | A balance typed in today counts as including everything dated today, so a purchase you record later today never lowers it until the next typed-in balance. | **Your decision** (below). Message now says exactly what's included; unit QA-09 pins the current rule |
+| QA-09 | High (decision) | Balances | A balance typed in today counts as including everything dated today, so a purchase you record later today never lowers it until the next typed-in balance. | **Prepared** (below): ask "before or after I checked"; needs a new column, approval needed |
 | QA-10 | High | Imports | A purchase repeated at the same shop and price on consecutive days (a daily coffee) was dropped as a "duplicate" when the next statement was imported. | **Fixed:** same-format lines match only by their exact bank line; other formats one to one. Unit QA-10, scenarios H |
 | QA-11 | Low | Imports | A damaged date such as `11/05/202` was read as the year 202. | **Fixed.** Unit QA-11, scenarios Hb |
 | QA-12 | Low | Add form | For money in and moves, the account and description boxes were announced to screen readers as "Paid with" and "Where". | **Fixed** (names match the visible labels) |
 | QA-13 | Low | Phone | Tick-boxes were 18px on touch screens (under the 24px minimum). | **Fixed** for touch screens |
 | QA-14 | Medium | Imports | Bank files go into accounts with fixed names ("Ulster Bank", "Revolut", "Monzo savings", "Capital One"). After renaming one, imports failed with a vague message. | **Message fixed** (says which name and where to fix it); the fixed names remain a limitation. Browser QA-14 |
-| QA-15 | Low (security) | Database | Row Level Security checks whose row it is, not whose account it points at: another signed-in user who knew one of your account ids (random UUIDs) could add a row pointing at it. You'd never see it, but it could stop that account being deleted. | **Needs a database change**, proposed below; not applied |
+| QA-15 | Low (security) | Database | Row Level Security checks whose row it is, not whose account it points at: another signed-in user who knew one of your account ids (random UUIDs) could add a row pointing at it. You'd never see it, but it could stop that account being deleted. | **Prepared** (below): `supabase/pending/0013`, approval needed |
 | QA-16 | Low | Insights | Shops are grouped by the first word of the description, so "Tesco Stores" and "Tesco Bank" count as one shop. | Known limitation |
 | QA-17 | Low | Credit card | You can't type a card balance that's in credit (only what you owe). The computed balance can now be in credit. | Known limitation |
 
 Not bugs, but found and corrected in the tests themselves: three reference-model mistakes in the first deep run
 (a card statement can't include a payment the card receives later; a search for "£" alone isn't an amount).
 
-## Decisions for you
+## Follow-up review (QA-07, QA-09, QA-15)
 
-**QA-09: what a balance typed in today includes.** Today's rule: a balance dated today includes everything
-dated today, so a lunch you record after typing this morning's balance isn't counted until you next type a
-balance. The alternative: count entries you add *after* typing the balance (the database already timestamps
-both, so no migration is needed). Its own risk: if you type the balance at noon and *then* catch up on a coffee
-you bought at 8am, the coffee would be counted twice. Recommendation: switch to the alternative if you mostly
-record purchases as you go (live tracking), keep today's rule if you mostly catch up afterwards. Until you
-decide, the save message says exactly what's included.
+**QA-09: same-day balances. Safest approach: ask, don't guess.** A typed-in balance is the bank's figure at the
+moment you checked; transactions only have a date. A line dated on that day may or may not be in it, and
+neither the time it was typed in (late entries) nor imports (no times) can say which. So:
+- Nothing changes for existing data or imports: a line dated on a balance's day stays in that balance.
+- When you save a line dated on the same day as a balance you typed in **earlier that day** (same account),
+  Money HQ asks once: "after I checked" or "before". There's no default, so it never guesses. "After" stores the
+  moment of that check (`after_balance_at`); the line then counts on top of it. A move asks for each account.
+- Typing the balance again later includes everything answered "after" (the newer check already shows it).
+- A statement arriving later links to your entry rather than adding a line, so the answer stays, and the next
+  typed balance shows any difference.
+- Still ambiguous, by nature: an imported line on that day that you never entered yourself is taken to be in
+  the balance until your next check.
+The balance rule is in `src/lib/position.js` (`afterSnapshot`) and tested by `same-day.test.js` (50 generated
+scenarios plus fixed cases for the card, moves, re-typed balances, imports and old data). It's on this branch
+and changes nothing until lines carry an answer. Storing the answer needs a new empty column
+(`supabase/pending/0015_after_balance.sql`): **needs your approval.** The form question that uses it is on the
+branch `db-changes-awaiting-approval`.
 
-**QA-15: close the cross-account reference (database change, needs your approval).** Proposed SQL, to run in
-`money-hq-test` first, then production only with your go-ahead (it only adds checks; no data changes):
+**QA-15: cross-user account references.** `supabase/pending/0013_own_accounts_only.sql` adds checks so a row
+can only point at your own accounts when it's added or changed (transactions, balances, bills, funds, goals,
+imports). Additive; no data changes; reading and deleting are unchanged. Existing data: a single-user database
+can't have such rows (the file includes the query to confirm 0). **Needs your approval for production; it must
+first be run in money-hq-test** (see `supabase/pending/README.md`), where `pending.db.test.js` proves it.
 
-```sql
--- Only your own accounts can be used on your transactions and typed-in balances. These are added alongside the
--- existing "own rows: ..." policies from 0002_rls.sql (restrictive policies must also pass); nothing is dropped.
-create policy "own accounts only" on public.transactions as restrictive for all to authenticated
-  using (account_id is null or exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())))
-  with check (account_id is null or exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())));
-create policy "own accounts only" on public.balance_snapshots as restrictive for all to authenticated
-  using (exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())))
-  with check (exists (select 1 from public.accounts a where a.id = account_id and a.user_id = (select auth.uid())));
-```
-
-Not applied or tested anywhere yet (applying it needs the SQL Editor). `tests/integration/integrity.db.test.js` →
-"known limit" documents today's behaviour and would be changed to expect a refusal.
+**QA-07: IOU repayment atomicity. Today's fix is NOT a database transaction.** It's a best-effort undo in the
+app: if a later save fails it reverses the earlier ones, and if the undo itself fails (for example the
+connection drops) it says so and asks you to reload. So a half-saved repayment is now very unlikely and never
+silent, but not impossible. The safe correction is `supabase/pending/0014_record_repayment.sql`: one database
+function that saves the repayment line and every IOU it clears in a single transaction, locking the person's
+IOUs so two repayments can't clear the same one. **Needs your approval.** The app code that uses it (and falls
+back to today's way if the function isn't there yet) is on `db-changes-awaiting-approval`.
 
 ## Feature coverage
 

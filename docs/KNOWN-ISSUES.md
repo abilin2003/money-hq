@@ -50,13 +50,12 @@ exposes are marked with the test's name.
 The full audit is in `docs/QA.md`: 17 findings (QA-01 to QA-17), 12 fixed with regression tests. Items 3 to 6 and
 8 to 11 above were done in Phases 2B to 3D. Still open:
 
-- **QA-09 (your decision): a balance typed in today counts as including everything dated today**, so purchases
-  recorded later that day aren't counted until the next typed-in balance. Options and a recommendation in
-  `docs/QA.md`. Pinned by the unit test *"QA-09 … what a balance typed in today includes"*.
+- **QA-09, QA-07, QA-15: prepared, waiting for your approval** (database changes in `supabase/pending/`, app
+  code on the branch `db-changes-awaiting-approval`). Until then: a balance typed in today includes everything
+  dated today; IOU repayments use a best-effort undo, not a database transaction. See "Follow-up review" in
+  `docs/QA.md`.
 - **QA-14: bank files go into accounts with fixed names** ("Ulster Bank", "Revolut", "Monzo savings",
   "Capital One"). Renaming one stops its imports (the message now says so and how to fix it).
-- **QA-15: a database check to add** so rows can only point at your own accounts (needs your approval; SQL in
-  `docs/QA.md`). Low risk today.
 - **QA-16: shops are grouped by the first word** of the description in insights and the explorer.
 - **QA-17: a card balance in credit can't be typed in** (only computed).
 - Not yet covered by browser tests: Say or paste, Budgets, Payday plan, Money day, Goals, Bills and the analytics

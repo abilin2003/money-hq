@@ -11,6 +11,7 @@ import { allBalances, accountBalance, trackedNetWorth, allocationsIn, balanceHis
 import { kindTag } from './overview.js';
 import { fundsOf } from './state.js';
 import { ago } from '../lib/planning.js';
+import { afterSnapshot } from '../lib/position.js';
 
 const TYPE = { current: 'Current account', credit_card: 'Credit card', savings: 'Savings', isa: 'ISA', investment: 'Investments', pension: 'Pension' };
 const tagOf = (b) => (b.status === 'unknown' ? 'not verified' : b.status);
@@ -138,7 +139,7 @@ export function accountPage(ctx, rerender, id) {
         h('span', { class: 'muted small' }, `${shortDay(t.date)}${other ? ` · ${t.amount_pence < 0 ? 'to' : 'from'} ${other.accountName}` : t.category ? ` · ${t.category}` : ` · ${t.kind}`}${t.status === 'needs_review' ? ' · in your inbox' : ''}${t.bank ? ' · on a statement' : ''}`)),
       h('span', { class: `r ${t.amount_pence > 0 ? 'good' : ''}` }, `${t.amount_pence > 0 ? '+' : '−'}${formatPence(Math.abs(t.amount_pence))}`));
   };
-  const since = b.verifiedDate ? approved.filter((t) => t.date > b.verifiedDate) : [];
+  const since = b.snapshot ? approved.filter((t) => afterSnapshot(t, b.snapshot)) : [];
   const inSince = since.filter((t) => t.amount_pence > 0).reduce((x, t) => x + t.amount_pence, 0);
   const outSince = since.filter((t) => t.amount_pence < 0).reduce((x, t) => x - t.amount_pence, 0);
 

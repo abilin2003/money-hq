@@ -154,7 +154,7 @@ export async function saveCategory(cat) {
 
 // ---------------------------------------------------------------- the rest: transactions, IOUs, wealth, goals, backups
 const SPLIT_COLUMNS = 'id, transaction_id, person_id, amount_pence, settled_by_transaction_id, due_date, note';
-const SNAP_COLUMNS = 'id, account_id, date, balance_pence';
+const SNAP_COLUMNS = 'id, account_id, date, balance_pence, updated_at';
 const GOAL_COLUMNS = 'id, name, target_pence, target_date, account_id, sinking_fund_id, monthly_pence, growth_rate, priority';
 
 // A transaction typed in by hand (quick add). Its fingerprint is unique, so it never collides with a bank line;

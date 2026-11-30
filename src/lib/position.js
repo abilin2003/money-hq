@@ -6,6 +6,15 @@ import { dayDiff } from './dates.js';
 import { normKey } from './text.js';
 
 const FRESH_DAYS = 3;
+
+// Does a line count on top of a typed-in balance? Lines dated after the balance's day always do. Lines dated ON
+// that day are taken to be in it (the bank's figure already showed them), unless you said, when you saved the
+// line, that it happened after you checked: then it carries the moment of that check (after_balance_at = the
+// balance's updated_at). Typing the balance again later replaces that moment, so the newer balance includes it.
+// Nothing is guessed from when a line was typed in (a purchase recorded late would otherwise count twice), and
+// lines without the answer (older data, imports) keep the original meaning.
+const when = (x) => (x ? Date.parse(x) : NaN);
+export const afterSnapshot = (t, snap) => t.date > snap.date || (t.date === snap.date && when(t.after_balance_at) >= when(snap.updated_at));
 const lastSnapshot = (accountId, snapshots) => snapshots.filter((s) => s.account_id === accountId).sort((a, b) => a.date.localeCompare(b.date)).pop() || null;
 
 export function balanceNow(account, snapshots, txs, today) {
@@ -13,14 +22,14 @@ export function balanceNow(account, snapshots, txs, today) {
   if (!last) return { status: 'unknown', pence: null, verifiedPence: null, verifiedDate: null, since: 0, pending: { count: 0, pence: 0 } };
   // Only lines you've approved move the balance, each once. Lines waiting in the inbox are reported apart, so
   // you can see what they'd do without them being counted.
-  const later = txs.filter((t) => t.account_id === account.id && t.date > last.date && !t.archived);
+  const later = txs.filter((t) => t.account_id === account.id && afterSnapshot(t, last) && !t.archived);
   const after = later.filter((t) => t.status !== 'needs_review');
   const waiting = later.filter((t) => t.status === 'needs_review');
   const delta = after.reduce((a, t) => a + t.amount_pence, 0);
   const isCard = account.type === 'credit_card';
   const pence = isCard ? last.balance_pence - delta : last.balance_pence + delta; // a card balance is what you owe
   const status = !after.length && dayDiff(last.date, today) <= FRESH_DAYS ? 'verified' : 'estimated';
-  return { status, pence, verifiedPence: last.balance_pence, verifiedDate: last.date, since: after.length, pending: { count: waiting.length, pence: (isCard ? -1 : 1) * waiting.reduce((a, t) => a + t.amount_pence, 0) } };
+  return { status, pence, verifiedPence: last.balance_pence, verifiedDate: last.date, snapshot: last, since: after.length, pending: { count: waiting.length, pence: (isCard ? -1 : 1) * waiting.reduce((a, t) => a + t.amount_pence, 0) } };
 }
 
 // Cash in your current accounts (the money you actually spend from), minus bills still due and the reserve.
@@ -59,8 +68,8 @@ export function cardOwed(card, snapshots, txs, today) {
   const isRepayment = (t) => (t.account_id === card.id && t.amount_pence > 0 && t.kind !== 'refund') || bankOnly.includes(t);
   const last = lastSnapshot(card.id, snapshots);
   if (last) {
-    const cardAfter = onCard.filter((t) => t.date > last.date);
-    const bankAfter = bankOnly.filter((t) => t.date > last.date);
+    const cardAfter = onCard.filter((t) => afterSnapshot(t, last));
+    const bankAfter = bankOnly.filter((t) => afterSnapshot(t, last));
     const pence = last.balance_pence - cardAfter.reduce((a, t) => a + t.amount_pence, 0) - bankAfter.reduce((a, t) => a + Math.abs(t.amount_pence), 0);
     const fresh = !cardAfter.length && !bankAfter.length && dayDiff(last.date, today) <= FRESH_DAYS;
     return { status: fresh ? 'verified' : 'estimated', pence, since: last.date };

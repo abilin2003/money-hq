@@ -14,6 +14,7 @@
     "test:db": "vitest run -c vitest.db.config.js",
     "test:stress": "node scripts/stress.mjs",
     "test-db:schema": "node scripts/test-db-schema.mjs",
+    "test-db:pending": "node scripts/test-db-pending.mjs",
     "check:quick": "vitest run && vite build",
     "check": "vitest run && vite build && playwright test",
     "fake-db": "node tests/e2e/fake-supabase.mjs 54329",
