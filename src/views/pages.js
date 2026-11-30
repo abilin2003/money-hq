@@ -2,7 +2,7 @@
 import { h } from '../ui/dom.js';
 import { cycleFor, cycleList, cycleName } from '../lib/cycles.js';
 import { pageLabel } from '../ui/sections.js';
-import { head, shortDay, dayLabel, inCycle, txRow } from '../ui/parts.js';
+import { head, shortDay, dayLabel, inCycle, txRow, backButton } from '../ui/parts.js';
 import { formatPence } from '../lib/money.js';
 import { filterTransactions, newestFirst, page, TYPE_FILTERS } from '../lib/txfilter.js';
 import { txEditor } from './tx-editor.js';
@@ -79,7 +79,7 @@ export function transactionsPage(ctx, param, rerender) {
     return d;
   };
   return h('div', { class: 'page' },
-    head('Transactions', `${list.length} line${list.length === 1 ? '' : 's'} in ${per.label}${active ? ' matching your search and filters' : ''}, newest first. Tap one for its details.`, h('a', { href: '#import', class: 'btn primary tap' }, 'Import statements')),
+    head('Transactions', `${list.length} line${list.length === 1 ? '' : 's'} in ${per.label}${active ? ' matching your search and filters' : ''}, newest first. Tap one for its details.`, h('a', { href: '#import', class: 'btn primary tap' }, 'Import statements'), ((ctx.nav || []).at(-1) || '').startsWith('account/') ? backButton(ctx, { fallback: '#wealth', fallbackLabel: 'Wealth' }) : null),
     periodBar(ctx, 'transactions', per, info),
     h('div', { class: 'searchbar' }, search),
     h('div', { class: 'tx-filters' }, sel2('Account', f.account, accounts, 'account'), sel2('Category', f.category, categories, 'category'), sel2('Type', f.kind, TYPE_FILTERS, 'kind'),

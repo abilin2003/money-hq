@@ -981,3 +981,15 @@ a.crow:focus-visible, a.crow4:focus-visible, a.bva:focus-visible, a.chg:focus-vi
 .tx-filter .input { width: 100%; }
 .tx-details { padding: 8px 0 4px; }
 .tx-details .stats { margin-bottom: 10px; }
+
+/* My accounts: collapsible, and Back buttons */
+.acct-toggle { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 0; min-height: 44px; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.acct-toggle h2 { margin: 0; }
+.acct-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.acct-chevron { display: inline-block; transition: transform 0.15s; color: var(--muted); font-size: 14px; }
+.ov-accounts.collapsed .acct-chevron { transform: rotate(-90deg); }
+.acct-summary { margin: 0; }
+.ov-accounts.collapsed { margin-bottom: 14px; }
+.ov-accounts[hidden], .acct-strip[hidden], .acct-summary[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .acct-chevron { transition: none; } }
+.back-btn { gap: 6px; }

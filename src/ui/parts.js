@@ -1,6 +1,8 @@
 // Small shared pieces: page heading, transaction rows, bars, dates.
 import { h } from './dom.js';
 import { formatPence } from '../lib/money.js';
+import { backTarget, routeOf } from '../lib/nav.js';
+import { pageLabel } from './sections.js';
 
 export const dayLabel = (iso, opts = { weekday: 'short', day: 'numeric', month: 'short' }) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' });
@@ -90,4 +92,20 @@ export function markInvalid(field) {
 export function clearInvalid(root) {
   for (const f of root.querySelectorAll('[aria-invalid="true"]')) f.removeAttribute('aria-invalid');
   for (const e of root.querySelectorAll('.form-error')) e.remove();
+}
+
+// A Back button for detail pages: returns to the page you were just on (named, e.g. "Back to Wealth"), with its
+// search and filters as you left them, or to `fallback` when there's no earlier in-app page. It uses the browser's
+// own Back when it can, so browser Back and this button always agree.
+export function backButton(ctx, { fallback, fallbackLabel }) {
+  const current = (location.hash || '#overview').slice(1);
+  const target = backTarget(ctx.nav || [], current, fallback);
+  const label = target.fromHistory ? (pageLabel(routeOf(target.hash)) || 'the last page') : fallbackLabel;
+  return h('button', { class: 'btn back-btn', type: 'button', 'aria-label': `Back to ${label}`, onclick: () => {
+    if (target.fromHistory && history.length > 1) {
+      history.back();
+      // If the browser had nowhere to go back to, go to the page by address instead.
+      setTimeout(() => { if ((location.hash || '#overview').slice(1) === current) location.hash = target.hash; }, 400);
+    } else location.hash = target.hash;
+  } }, h('span', { 'aria-hidden': 'true' }, '←'), ` Back to ${label}`);
 }

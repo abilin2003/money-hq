@@ -27,6 +27,7 @@ import { addPage } from './views/add.js';
 import { goalsPage } from './views/goals.js';
 import { wealthPage } from './views/wealth.js';
 import { accountPage } from './views/accounts.js';
+import { trackNavigation } from './lib/nav.js';
 import { moneydayPage } from './views/moneyday.js';
 import { settingsPage } from './views/settings.js';
 
@@ -215,7 +216,7 @@ document.addEventListener('focusin', (e) => { if (matchMedia(PHONE).matches && i
 document.addEventListener('focusout', () => { setTimeout(() => { if (!isField(document.activeElement)) document.body.classList.remove('typing'); }, 0); });
 
 // Remember the page you were on, so Add's Close button can take you back to it.
-window.addEventListener('hashchange', (e) => { if (ctx) { const from = new URL(e.oldURL).hash.slice(1); if (from && !from.startsWith('add')) ctx.cameFrom = from; } render(); });
+window.addEventListener('hashchange', (e) => { if (ctx) { const from = new URL(e.oldURL).hash.slice(1); const to = new URL(e.newURL).hash.slice(1); if (from && !from.startsWith('add')) ctx.cameFrom = from; ctx.nav = trackNavigation(ctx.nav || [], from, to); } render(); });
 // Charts are drawn for the screen size, so redraw when it crosses the phone/laptop width.
 // Not when you're typing or have typed something not yet saved (rotating a phone mid-entry mustn't clear it),
 // and only on pages that have charts.

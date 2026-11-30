@@ -4,10 +4,10 @@
 // balance is the same on every page and every device.
 import { h } from '../ui/dom.js';
 import { formatPence, parsePence } from '../lib/money.js';
-import { head, shortDay, alertLine } from '../ui/parts.js';
+import { head, shortDay, alertLine, backButton } from '../ui/parts.js';
 import { lineChart } from '../ui/charts.js';
 import { addSnapshot, saveFund, saveSettings } from '../lib/data.js';
-import { allBalances, accountBalance, trackedNetWorth, allocationsIn, balanceHistory } from '../lib/balances.js';
+import { allBalances, accountBalance, trackedNetWorth, allocationsIn, balanceHistory, liveGroups } from '../lib/balances.js';
 import { kindTag } from './overview.js';
 import { fundsOf } from './state.js';
 import { ago } from '../lib/planning.js';
@@ -24,18 +24,47 @@ export const balancesOf = (ctx) => allBalances(ctx.ref.accounts, ctx.ref.snapsho
 export const owedToYou = (ctx) => (ctx.ref.splits || []).filter((s) => !s.settled_by_transaction_id).reduce((a, s) => a + s.amount_pence, 0);
 
 // ---- the Overview section
+// Collapsed or open is remembered in this browser (not in your data), including after a refresh.
+export const ACCOUNTS_PREF = 'mhq.accounts-collapsed';
+export const readCollapsed = () => { try { return localStorage.getItem(ACCOUNTS_PREF) === '1'; } catch { return false; } };
+const saveCollapsed = (on) => { try { localStorage.setItem(ACCOUNTS_PREF, on ? '1' : '0'); } catch { /* private mode: not remembered */ } };
+
+// What the collapsed heading says: how many accounts, cash and savings, anything owed, and lines waiting.
+export function accountsSummary(rows, groups) {
+  const bits = [`${rows.length} account${rows.length === 1 ? '' : 's'}`];
+  if (groups.cash.status !== 'unknown') bits.push(`${formatPence(groups.cash.pence)} cash and savings`);
+  if (groups.debt.status !== 'unknown' && groups.debt.pence > 0) bits.push(`${formatPence(groups.debt.pence)} owed on cards`);
+  const waiting = rows.reduce((a, r) => a + r.pending.count, 0);
+  if (waiting) bits.push(`${waiting} in inbox`);
+  return bits.join(' · ');
+}
+
 export function myAccounts(ctx) {
   const rows = balancesOf(ctx);
   if (!rows.length) return null;
   const nw = trackedNetWorth(rows, owedToYou(ctx));
-  return h('section', { class: 'ov-accounts', 'aria-labelledby': 'oa-h' },
-    h('div', { class: 'ch' }, h('h2', { id: 'oa-h' }, 'My accounts'),
-      h('span', { class: 'muted small' }, nw.status === 'unknown' ? '' : `Net worth ${nw.total < 0 ? '−' : ''}${formatPence(Math.abs(nw.total))}`, nw.status === 'unknown' ? null : kindTag(nw.status === 'verified' ? 'verified' : 'estimated'))),
-    h('div', { class: 'acct-strip', role: 'list' }, rows.map((b) => h('a', { class: `acct-tile${b.isDebt && b.pence > 0 ? ' debt' : ''}${b.value === null ? ' unset' : ''}`, href: `#account/${b.account.id}`, role: 'listitem', 'aria-label': `${b.account.name}: ${shown(b)}, ${tagOf(b)}` },
-      h('span', { class: 'at-name' }, b.account.name),
-      h('span', { class: 'at-bal display' }, shown(b)),
-      h('span', { class: 'at-sub' }, kindTag(tagOf(b)), ' ', subOf(b, ctx.today)),
-      b.pending.count ? h('span', { class: 'at-pend' }, `${b.pending.count} in inbox`) : null))));
+  const groups = liveGroups(rows);
+  const section = h('section', { class: 'ov-accounts', 'aria-labelledby': 'oa-h' });
+  const strip = h('div', { class: 'acct-strip', id: 'acct-strip', role: 'list' }, rows.map((b) => h('a', { class: `acct-tile${b.isDebt && b.pence > 0 ? ' debt' : ''}${b.value === null ? ' unset' : ''}`, href: `#account/${b.account.id}`, role: 'listitem', 'aria-label': `${b.account.name}: ${shown(b)}, ${tagOf(b)}` },
+    h('span', { class: 'at-name' }, b.account.name),
+    h('span', { class: 'at-bal display' }, shown(b)),
+    h('span', { class: 'at-sub' }, kindTag(tagOf(b)), ' ', subOf(b, ctx.today)),
+    b.pending.count ? h('span', { class: 'at-pend' }, `${b.pending.count} in inbox`) : null)));
+  const summary = h('p', { class: 'acct-summary muted small' }, accountsSummary(rows, groups));
+  const worth = h('span', { class: 'muted small' }, nw.status === 'unknown' ? '' : `Net worth ${nw.total < 0 ? '−' : ''}${formatPence(Math.abs(nw.total))}`, nw.status === 'unknown' ? null : kindTag(nw.status === 'verified' ? 'verified' : 'estimated'));
+  const toggle = h('button', { class: 'acct-toggle', type: 'button', 'aria-controls': 'acct-strip' },
+    h('h2', { id: 'oa-h' }, 'My accounts'), h('span', { class: 'acct-chevron', 'aria-hidden': 'true' }, '▾'));
+  const apply = (collapsed) => {
+    section.classList.toggle('collapsed', collapsed);
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', collapsed ? 'My accounts, collapsed. Show the accounts' : 'My accounts, expanded. Hide the accounts');
+    strip.hidden = collapsed;
+    summary.hidden = !collapsed;
+  };
+  toggle.addEventListener('click', () => { const next = !section.classList.contains('collapsed'); saveCollapsed(next); apply(next); });
+  section.append(h('div', { class: 'ch' }, toggle, worth), summary, strip);
+  apply(readCollapsed());
+  return section;
 }
 
 // ---- one account's page
@@ -111,7 +140,7 @@ export function accountPage(ctx, rerender, id) {
   const outSince = since.filter((t) => t.amount_pence < 0).reduce((x, t) => x - t.amount_pence, 0);
 
   return h('div', { class: 'page' },
-    head(a.name, `${TYPE[a.type] || a.type}${a.institution && a.institution !== a.name ? ` · ${a.institution}` : ''}`, h('a', { href: '#wealth', class: 'btn tap' }, 'All accounts')),
+    head(a.name, `${TYPE[a.type] || a.type}${a.institution && a.institution !== a.name ? ` · ${a.institution}` : ''}`, backButton(ctx, { fallback: '#wealth', fallbackLabel: 'Wealth' })),
     st.saved ? h('p', { class: 'chip', role: 'status' }, st.saved) : null,
     h('section', { class: 'card acct-head' },
       h('p', { class: 'm-label' }, debt ? 'You owe' : 'Balance now', kindTag(tagOf(b))),
