@@ -171,7 +171,10 @@ export function createFakeSupabase() {
     if (req.method === 'DELETE') {
       const gone = table(name).filter((r) => matches(r, filters));
       db[name] = table(name).filter((r) => !gone.includes(r));
-      if (name === 'transactions') db.splits = table('splits').filter((s) => !gone.some((t) => t.id === s.transaction_id)); // on delete cascade
+      if (name === 'transactions') {
+        db.splits = table('splits').filter((s) => !gone.some((t) => t.id === s.transaction_id)); // on delete cascade
+        for (const s of db.splits) if (gone.some((t) => t.id === s.settled_by_transaction_id)) s.settled_by_transaction_id = null; // on delete set null
+      }
       return wantRows ? reply(gone) : json(res, 204);
     }
     return json(res, 405, { message: 'Method not allowed' });

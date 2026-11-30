@@ -30,7 +30,7 @@ export function importPage(ctx, rerender) {
     const now = new Date().toISOString();
     for (const r of fresh) r.id = crypto.randomUUID();
     const missing = [...new Set(fresh.filter((r) => !accountId[r.account]).map((r) => r.account))];
-    if (missing.length) throw new Error(`These accounts aren't set up yet: ${missing.join(', ')}.`);
+    if (missing.length) throw new Error(`Nothing was imported. Money HQ puts these lines into an account called ${missing.map((m) => `“${m}”`).join(' and ')}, and there isn’t one with exactly that name. Add it (or rename yours back) in Settings → Accounts, then import again.`);
     // The import is recorded first (files, the dates each covers, what happened), so every line can point to it.
     const names = plan.files.filter((f) => !f.error).map((f) => f.name).join(', ');
     const batch = await createImportBatch({ file_name: names.slice(0, 500) || 'statement', account_id: null, row_count: plan.rows.length, new_count: fresh.length, duplicate_count: plan.counts.duplicates,

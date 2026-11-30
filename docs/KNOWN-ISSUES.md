@@ -44,3 +44,23 @@ exposes are marked with the test's name.
 
 - **Fixed in Phase 2A: an expected-by date that isn't a date** wasn't checked before saving (the database
   refused it). Now checked first. Unit test: *"an invalid expected-by date is caught before saving"*.
+
+## Quality audit (30 November 2026)
+
+The full audit is in `docs/QA.md`: 17 findings (QA-01 to QA-17), 12 fixed with regression tests. Items 3 to 6 and
+8 to 11 above were done in Phases 2B to 3D. Still open:
+
+- **QA-09 (your decision): a balance typed in today counts as including everything dated today**, so purchases
+  recorded later that day aren't counted until the next typed-in balance. Options and a recommendation in
+  `docs/QA.md`. Pinned by the unit test *"QA-09 … what a balance typed in today includes"*.
+- **QA-14: bank files go into accounts with fixed names** ("Ulster Bank", "Revolut", "Monzo savings",
+  "Capital One"). Renaming one stops its imports (the message now says so and how to fix it).
+- **QA-15: a database check to add** so rows can only point at your own accounts (needs your approval; SQL in
+  `docs/QA.md`). Low risk today.
+- **QA-16: shops are grouped by the first word** of the description in insights and the explorer.
+- **QA-17: a card balance in credit can't be typed in** (only computed).
+- Not yet covered by browser tests: Say or paste, Budgets, Payday plan, Money day, Goals, Bills and the analytics
+  pages (logic-tested and layout-checked only). See "Not tested" in `docs/QA.md`.
+- Item 7 (the card fuel purchase dated a day late) and re-entering the missing purchase from item 1 still wait
+  for your approval; the audit didn't touch any real record.
+

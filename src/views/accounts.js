@@ -92,7 +92,10 @@ export function accountPage(ctx, rerender, id) {
       const snap = await addSnapshot(a.id, dateIn.value || ctx.today, debt ? Math.abs(p) : p);
       ctx.ref.snapshots = [...(ctx.ref.snapshots || []).filter((s) => !(s.account_id === snap.account_id && s.date === snap.date)), snap].sort((x, y) => x.date.localeCompare(y.date));
       const diff = b.pence === null ? null : (debt ? Math.abs(p) : p) - b.pence;
-      st.saved = diff === null ? 'Balance saved: it’s the starting point from now on.' : diff === 0 ? 'Balance saved: it matches what Money HQ worked out.' : `Balance saved. It’s ${formatPence(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than Money HQ worked out, so something may be missing or not imported yet.`;
+      const on = dateIn.value || ctx.today;
+      // The rule every balance follows: a typed-in balance includes everything dated on or before its day.
+      const rule = ` It counts as including everything dated ${on === ctx.today ? 'today' : shortDay(on)}, so only transactions dated after that change it.`;
+      st.saved = (diff === null ? 'Balance saved: it’s the starting point.' : diff === 0 ? 'Balance saved: it matches what Money HQ worked out.' : `Balance saved. It’s ${formatPence(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than Money HQ worked out, so something may be missing or not imported yet.`) + rule;
       rerender();
     } catch (err) { verify.disabled = false; alertLine(verify, err.message); }
   } }, 'Save balance');

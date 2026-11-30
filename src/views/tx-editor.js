@@ -153,7 +153,7 @@ export function txEditor(ctx, t, rerender, opts = {}) {
       if (mySplits.some((x) => x.settled_by_transaction_id)) { alertLine(del, 'Someone has paid you back for this, so it can’t be deleted. Undo that repayment first.'); return; }
       if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = mySplits.length ? `Tap again to delete it and its ${mySplits.length} IOU${mySplits.length === 1 ? '' : 's'}` : 'Tap again to delete'; return; }
       // Deleting a move deletes both halves, so neither account is left with half of it.
-      try { const gone = [t.id, pair?.source === 'manual' ? pair.id : null].filter(Boolean); for (const id of gone) await deleteTransaction(id); ctx.all = ctx.all.filter((x) => !gone.includes(x.id)); ctx.ref.splits = ctx.ref.splits.filter((x) => !gone.includes(x.transaction_id)); ctx.refresh(); rerender(); } catch (err) { alertLine(del, err.message); }
+      try { const gone = [t.id, pair?.source === 'manual' ? pair.id : null].filter(Boolean); for (const id of gone) await deleteTransaction(id); ctx.all = ctx.all.filter((x) => !gone.includes(x.id)); ctx.ref.splits = ctx.ref.splits.filter((x) => !gone.includes(x.transaction_id)).map((x) => (gone.includes(x.settled_by_transaction_id) ? { ...x, settled_by_transaction_id: null } : x)); ctx.refresh(); rerender(); } catch (err) { alertLine(del, err.message); }
     } }, 'Delete this entry');
     parts.push(del);
   }

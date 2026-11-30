@@ -1,0 +1,39 @@
+# The deep financial stress test, weekly and on demand: thousands of seeded made-up money scenarios (a new
+# seed each run). It's kept out of the normal checks so ordinary changes stay quick. Nothing here connects to
+# any database or receives any Supabase values. If it fails, the summary names each failing scenario and the
+# command that replays it exactly (the report is attached to the run).
+name: Stress test
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays, 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      per:
+        description: Scenarios per group
+        default: '1000'
+      seed:
+        description: Seed (blank for today's date)
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:stress -- --per "${{ github.event.inputs.per || '1000' }}" ${{ github.event.inputs.seed && format('--seed {0}', github.event.inputs.seed) || '' }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-report
+          path: test-results/stress*.json
+          retention-days: 30

@@ -5,6 +5,10 @@ import { cardOwed } from '../../../src/lib/position.js';
 import { accountBalance, trackedNetWorth, allBalances } from '../../../src/lib/balances.js';
 import { cycleFor, predictPayday, cycleList } from '../../../src/lib/cycles.js';
 import { addDays } from '../../../src/lib/dates.js';
+import { buildImportPlan } from '../../../src/lib/import/plan.js';
+import { prepareRules } from '../../../src/lib/import/classify.js';
+import { parseDate } from '../../../src/lib/text.js';
+import { balanceNow } from '../../../src/lib/position.js';
 
 const card = { id: 'card', name: 'Test Card', type: 'credit_card', institution: 'Test Card' };
 const bank = { id: 'bank', name: 'Test Bank', type: 'current', institution: 'Test Bank' };
@@ -66,5 +70,45 @@ describe('QA-05: with no paydays typed in, cycles follow the usual payday and ne
     expect(cycleFor(addDays(a.end, 1), [], 30).start).toBe(addDays(a.end, 1));
     const list = cycleList([], '2027-06-01', '2028-06-01', 30);
     for (let i = 1; i < list.length; i++) expect(list[i - 1].start).toBe(addDays(list[i].end, 1));
+  });
+});
+
+
+describe('QA-10: a coffee bought every day at the same price is never dropped as a duplicate', () => {
+  const ulster = (...rows) => ['Date,Type,Description,Paid out,Paid in,Balance', ...rows.map(([d, desc, out]) => `${d},POS,${desc},${out},,0.00`)].join('\n');
+  const asStored = (plan, n0 = 0) => plan.rows.filter((r) => !r.duplicate).map((r, i) => ({ id: `i${n0 + i}`, account: r.account, date: r.date, amount_pence: r.amount_pence, raw_description: r.raw_description, fingerprint: r.fingerprint, source: `import:${plan.files[0].bank}`, archived: false, status: r.status, bank: null }));
+  it('Monday’s statement, then Tuesday’s: both £3.20 coffees are there', () => {
+    const rules = prepareRules([]);
+    const mon = buildImportPlan([{ name: 'mon.csv', text: ulster(['02/11/2026', 'TEST COFFEE BAR', '3.20']) }], rules, []);
+    const store = asStored(mon);
+    const tue = buildImportPlan([{ name: 'tue.csv', text: ulster(['02/11/2026', 'TEST COFFEE BAR', '3.20'], ['03/11/2026', 'TEST COFFEE BAR', '3.20']) }], rules, store);
+    expect(tue.counts.new).toBe(1); // Tuesday's (was 0: it was taken for Monday's)
+    expect(tue.counts.duplicates).toBe(1); // Monday's again
+  });
+  it('two coffees the same day, the second only on the later statement: the second is added', () => {
+    const rules = prepareRules([]);
+    const first = buildImportPlan([{ name: 'a.csv', text: ulster(['02/11/2026', 'TEST COFFEE BAR', '3.20']) }], rules, []);
+    const later = buildImportPlan([{ name: 'b.csv', text: ulster(['02/11/2026', 'TEST COFFEE BAR', '3.20'], ['02/11/2026', 'TEST COFFEE BAR', '3.20']) }], rules, asStored(first));
+    expect(later.counts.new).toBe(1);
+  });
+});
+
+describe('QA-11: a damaged date with a three-digit year is refused, not read as the year 202', () => {
+  it('only two- or four-digit years', () => {
+    expect(parseDate('11/05/202')).toBe(null);
+    expect(parseDate('2 Nov 202')).toBe(null);
+    expect(parseDate('11/05/20261')).toBe(null);
+    expect(parseDate('11/05/26')).toBe('2026-05-11');
+    expect(parseDate('11/05/2026 10:15')).toBe('2026-05-11');
+  });
+});
+
+describe('QA-09 (your decision, see docs/QA.md): what a balance typed in today includes', () => {
+  it('today, a typed-in balance counts as including everything dated today, even entries added after it', () => {
+    const acc = { id: 'bank', name: 'Test Bank', type: 'current' };
+    const snaps = [{ account_id: 'bank', date: '2026-11-30', balance_pence: 50000 }];
+    const lunch = { account_id: 'bank', date: '2026-11-30', amount_pence: -1000, kind: 'spend', status: 'reviewed', source: 'manual' };
+    expect(balanceNow(acc, snaps, [lunch], '2026-11-30').pence).toBe(50000); // the current rule
+    expect(balanceNow(acc, snaps, [{ ...lunch, date: '2026-12-01' }], '2026-12-01').pence).toBe(49000);
   });
 });

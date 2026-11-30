@@ -7,14 +7,34 @@ Money HQ handles real money, so every change is checked automatically before you
 
 | What | Command | Time |
 |---|---|---|
-| Everything (unit tests, build, browser tests) | `npm run check` | about 1 minute |
-| Quick (unit tests and build only) | `npm run check:quick` | a few seconds |
+| **Quick check** while working (unit tests, 500+ money scenarios, build) | `npm run check:quick` | a few seconds |
+| **Full check** before a release (everything above, plus all browser tests) | `npm run check` | 2 to 3 minutes |
+| **Deep stress test** (thousands of seeded money scenarios) | `npm run test:stress` | under a minute |
 | Unit tests only | `npm test` | a few seconds |
-| Browser tests only | `npm run test:e2e` | under a minute |
+| Browser tests only | `npm run test:e2e` | about 2 minutes |
 | Browser tests you can watch and step through | `npm run test:e2e:ui` | |
 | Real-database tests (needs the test project, see below) | `npm run test:db` | under a minute |
+| Try the app with made-up data (sign-in details are printed) | `npm run demo:fake` | |
 
-None of these touch your real Supabase data.
+None of these touch your real Supabase data. GitHub runs the quick and full checks on every push, and the deep
+stress test every Monday (Actions → Stress test, or "Run workflow" to start one yourself).
+
+## The financial scenarios (quality audit, `tests/unit/scenarios/`)
+
+Seeded, reproducible scenarios: everyday spending (A), income and moves (B), the credit card (C), IOUs (D),
+pay cycles and budgets (E), savings and investments (F), searching thousands of lines (G), statement imports (H),
+years of use (I) and unexpected input (J). Each one records the same made-up money twice: as the rows Money HQ
+saves, added up by the app's real code, and in a deliberately simple reference ledger (`sim.js`) that never uses
+the app's code. They must agree to the penny. `regressions.test.js` keeps one fixed test for every bug the audit
+found (QA-nn in `docs/QA.md`).
+
+- `npm test` runs 50 of each (about 500). `npm run test:stress -- --per 2000` runs more; `--seed N` repeats a run
+  exactly. Reports: `test-results/stress.json` (every scenario) and `test-results/stress-summary.json`.
+- A failure names the scenario (e.g. `C-73`) and prints the command that replays just that one, e.g.
+  `npm run test:stress -- --seed 777 --per 400 --only C-73`.
+- Browser extras: `tests/e2e/journeys.spec.js` (whole journeys and save failures), `layout.spec.js` (every page at
+  320, 390, 768 and 1280px) and `performance.spec.js` (5,000 transactions, timings attached to the report).
+  `test-results/e2e.json` is the machine-readable browser report.
 
 ## What's installed
 
@@ -128,9 +148,10 @@ only ever create rows named "TEST … run-…", and delete them again afterwards
    `test-b@example.test`, each with a made-up password, and tick **Auto Confirm User**.
 6. **Project Settings → API Keys**: copy the project URL and the **publishable** key (never the secret one).
 7. Copy `.env.test.example` to `.env.test.local` and fill in the URL, the publishable key and the two test users.
-8. Run `npm run test:db`. The six tests should pass: a fully repaid purchase, a part-repaid one, invalid
-   amounts refused, all-or-nothing saving, still there after signing in again, and another user can't see or
-   change them.
+8. Run `npm run test:db`. The tests should pass: purchases with IOUs (fully and part repaid, invalid amounts,
+   all-or-nothing saving, still there after signing in again) and integrity (duplicate bank lines refused,
+   deleting a repayment reopens its IOU, deleting half a move unlinks the other, accounts with history can't be
+   deleted, and another user, or nobody signed in, can't read, add, change or delete your rows).
 
 Never put real data in the test project, and never put your real project's details in `.env.test.local`.
 When a migration is added later, run it in the test project first.

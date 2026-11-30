@@ -1,6 +1,7 @@
 // Everyday journeys from the quality audit, end to end in the browser against the fake database (made-up data
 // only), at laptop and phone sizes. Each one checks what was saved, what every page shows, and that it all
 // survives a reload. QA-nn refers to the findings in docs/QA.md.
+import fs from 'node:fs';
 import { test, expect, signIn, fakeState, failNext, FAKE, IDS } from './helpers.js';
 
 const seed = (data) => fetch(`${FAKE}/__test/seed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
@@ -110,6 +111,33 @@ test.describe('IOUs when saving fails part way (QA-07)', () => {
   }
 });
 
+test.describe('undoing a repayment (QA-08)', () => {
+  test('deleting a repayment you recorded reopens the IOU straight away, and after a reload', async ({ page }) => {
+    const buy = '62000000-0000-4000-8000-000000000009';
+    const pal = '72000000-0000-4000-8000-000000000009';
+    await seed({ transactions: [tx(buy, IDS.bank, -6000, 'Test Dinner')], people: [{ id: pal, name: 'Test Mate' }], splits: [{ transaction_id: buy, person_id: pal, amount_pence: 3000 }] });
+    await signIn(page);
+    await page.goto('/#people');
+    const card = page.locator('section[aria-label="Test Mate"]');
+    await card.getByRole('button', { name: 'Record repayment' }).click();
+    await card.getByLabel('Account it went into', { exact: true }).selectOption({ label: 'Test Bank' });
+    await card.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.locator('[role="status"]').first()).toContainText('All settled');
+    await page.goto('/#transactions');
+    const row = page.locator('details.txd', { hasText: 'Test Mate: paid back' });
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await row.getByRole('button', { name: 'Delete this entry' }).click();
+    await row.getByRole('button', { name: /Tap again/ }).click();
+    await expect(page.locator('details.txd', { hasText: 'Test Mate: paid back' })).toHaveCount(0);
+    await page.goto('/#people');
+    await expect(page.locator('section[aria-label="Test Mate"]')).toContainText('£30.00');
+    await page.reload();
+    await expect(page.locator('section[aria-label="Test Mate"]')).toContainText('£30.00', { timeout: 15_000 });
+    expect((await fakeState()).splits.map((s) => s.settled_by_transaction_id)).toEqual([null]);
+  });
+});
+
 test.describe('a whole day of use', () => {
   test('spend, check the balance, find it, correct it, reload: everything agrees', async ({ page }) => {
     await signIn(page);
@@ -136,5 +164,80 @@ test.describe('a whole day of use', () => {
     await page.reload();
     await expect(page.locator('.acct-head .pos-figure')).toHaveText('£278.57', { timeout: 15_000 });
     expect((await fakeState()).transactions).toHaveLength(1);
+  });
+});
+
+test.describe('workflows with no browser test before the audit', () => {
+  test('the review inbox: a waiting line doesn’t count until approved, then counts once with its category', async ({ page }) => {
+    const id = '66000000-0000-4000-8000-000000000001';
+    await seed({ transactions: [{ id, account_id: IDS.bank, date: today, amount_pence: -2350, raw_description: 'TEST UNKNOWN SHOP', kind: 'spend', status: 'needs_review', source: 'import:ulster', fingerprint: 'qa|inbox|1' }] });
+    await signIn(page);
+    await expect(await figure(page, IDS.bank)).toHaveText('£2,000.00'); // waiting: not counted
+    await page.goto('/#inbox');
+    await page.getByLabel('What is TEST UNKNOWN SHOP?').selectOption({ label: 'Groceries' });
+    await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
+    await expect.poll(async () => (await fakeState()).transactions.find((t) => t.id === id).status).toBe('reviewed');
+    expect((await fakeState()).transactions.find((t) => t.id === id)).toMatchObject({ category_id: IDS.catGroceries, kind: 'spend' });
+    await expect(await figure(page, IDS.bank)).toHaveText('£1,976.50');
+    await page.reload();
+    await expect(page.locator('.acct-head .pos-figure')).toHaveText('£1,976.50', { timeout: 15_000 });
+  });
+
+  test('importing a statement: new lines wait in the inbox; the same file again adds nothing', async ({ page }) => {
+    const ulster = '10000000-0000-4000-8000-0000000000aa';
+    await seed({ accounts: [{ id: ulster, name: 'Ulster Bank', type: 'current', institution: 'Ulster Bank', is_active: true, import_format: 'ulster' }] });
+    const d = today.split('-').reverse().join('/');
+    const csv = `Date,Type,Description,Paid out,Paid in,Balance\n${d},POS,TEST COFFEE BAR,3.20,,0.00\n${d},POS,TEST COFFEE BAR,3.20,,0.00\n${d},CR,TEST REFUND SHOP,,12.00,0.00\n`;
+    await signIn(page);
+    await page.goto('/#import');
+    await page.locator('#files').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.locator('[role="status"]')).toContainText('3 new lines waiting');
+    const lines = (await fakeState()).transactions.filter((t) => t.account_id === ulster);
+    expect(lines.map((t) => [t.amount_pence, t.status]).sort()).toEqual([[-320, 'needs_review'], [-320, 'needs_review'], [1200, 'needs_review']]);
+    await page.locator('#files').setInputFiles({ name: 'statement-again.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await expect(page.getByRole('button', { name: 'Nothing new to import' })).toBeVisible();
+    expect((await fakeState()).transactions.filter((t) => t.account_id === ulster)).toHaveLength(3);
+  });
+
+  test('QA-14: a statement for an account that isn’t set up says exactly what to do, and saves nothing', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/#import');
+    await page.locator('#files').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from('Date,Type,Description,Paid out,Paid in,Balance\n01/11/2026,POS,TEST SHOP,1.00,,0.00\n') });
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.locator('.error, .form-error').first()).toContainText('Ulster Bank');
+    await expect(page.locator('.error, .form-error').first()).toContainText('Settings');
+    const db = await fakeState();
+    expect(db.transactions).toHaveLength(0);
+    expect(db.import_batches || []).toHaveLength(0);
+  });
+
+  test('recovering from a mistake: a backup brings back a transaction deleted by accident', async ({ page }) => {
+    const id = '66000000-0000-4000-8000-000000000002';
+    await seed({ transactions: [tx(id, IDS.bank, -4200, 'Test Important Purchase', { category_id: IDS.catClothes })] });
+    await signIn(page);
+    await page.goto('/#settings');
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download backup', exact: true }).click();
+    const file = await (await download).path();
+    const backup = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(backup.app).toBe('money-hq');
+    expect(backup.tables.transactions.map((t) => t.id)).toContain(id);
+    // The mistake: deleted.
+    await page.goto('/#transactions');
+    const row = page.locator('details.txd', { hasText: 'Test Important Purchase' });
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await row.getByRole('button', { name: 'Delete this entry' }).click();
+    await row.getByRole('button', { name: /Tap again/ }).click();
+    await expect.poll(async () => (await fakeState()).transactions.length).toBe(0);
+    // The recovery: restore the backup.
+    await page.goto('/#settings');
+    await page.getByLabel('Backup file to restore').setInputFiles(file);
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.getByRole('button', { name: 'Tap again to restore' }).click();
+    await expect.poll(async () => (await fakeState()).transactions.map((t) => t.id)).toEqual([id]);
+    await page.waitForLoadState('load');
+    await expect(await figure(page, IDS.bank)).toHaveText('£1,958.00', { timeout: 15_000 });
   });
 });

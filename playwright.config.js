@@ -15,7 +15,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1, // one fake database shared by the tests, reset before each one
   retries: 0,
-  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['json', { outputFile: 'test-results/e2e.json' }]],
   globalSetup: './tests/e2e/global-setup.mjs',
   use: {
     baseURL: `http://127.0.0.1:${APP_PORT}`,
