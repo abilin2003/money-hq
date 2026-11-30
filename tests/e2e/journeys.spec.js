@@ -76,7 +76,7 @@ test.describe('typing in balances', () => {
   });
 });
 
-test.describe('IOUs when saving fails part way (QA-07)', () => {
+test.describe('IOUs: a repayment is saved in one database transaction (QA-07)', () => {
   const buy = '62000000-0000-4000-8000-000000000001';
   const pal = '72000000-0000-4000-8000-000000000001';
   const setup = () => seed({
@@ -84,23 +84,25 @@ test.describe('IOUs when saving fails part way (QA-07)', () => {
     people: [{ id: pal, name: 'Test Pal' }],
     splits: [{ transaction_id: buy, person_id: pal, amount_pence: 15000 }],
   });
-  for (const [what, amount, table, method] of [['a part repayment, keeping the rest fails', '100.00', 'splits', 'POST'], ['a full repayment, clearing the IOU fails', '150.00', 'splits', 'PATCH']]) {
-    test(`${what}: nothing is left half-saved, it says so, and trying again works once`, async ({ page }) => {
-      await setup();
-      await signIn(page);
-      await page.goto('/#people');
-      const card = page.locator('section[aria-label="Test Pal"]');
-      await card.getByRole('button', { name: 'Record repayment' }).click();
-      await card.getByLabel('Amount received', { exact: true }).fill(amount);
-      await card.getByLabel('Account it went into', { exact: true }).selectOption({ label: 'Test Bank' });
-      await failNext(table, method);
+  const start = async (page, amount) => {
+    await setup();
+    await signIn(page);
+    await page.goto('/#people');
+    const card = page.locator('section[aria-label="Test Pal"]');
+    await card.getByRole('button', { name: 'Record repayment' }).click();
+    await card.getByLabel('Amount received', { exact: true }).fill(amount);
+    await card.getByLabel('Account it went into', { exact: true }).selectOption({ label: 'Test Bank' });
+    return card;
+  };
+  for (const amount of ['100.00', '150.00']) {
+    test(`£${amount}: if the database refuses it, nothing at all is saved, it says so, and trying again saves it once`, async ({ page }) => {
+      const card = await start(page, amount);
+      await failNext('record_repayment', 'POST');
       await card.getByRole('button', { name: 'Confirm' }).click();
       await expect(card.locator('.error, .form-error').first()).toContainText(/Nothing was saved/);
       let db = await fakeState();
       expect(db.transactions.filter((t) => t.kind === 'repayment'), 'no repayment left behind').toHaveLength(0);
       expect(db.splits.map((s) => [s.amount_pence, s.settled_by_transaction_id])).toEqual([[15000, null]]);
-      await expect(card).toContainText('£150.00');
-      // Try again (the database is working now): saved exactly once.
       await card.getByRole('button', { name: 'Confirm' }).click();
       await expect(page.locator('[role="status"]').first()).toContainText('paid back');
       db = await fakeState();
@@ -109,6 +111,57 @@ test.describe('IOUs when saving fails part way (QA-07)', () => {
       await expect(await figure(page, IDS.bank)).toHaveText(amount === '150.00' ? '£2,000.00' : '£1,950.00');
     });
   }
+  test('before the database function is installed, the older way still records it correctly', async ({ page }) => {
+    const card = await start(page, '100.00');
+    await fetch(`${FAKE}/__test/fail`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ table: 'record_repayment', method: 'POST', missing: true }) });
+    await card.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.locator('[role="status"]').first()).toContainText('Still owes £50.00');
+    const db = await fakeState();
+    expect(db.transactions.filter((t) => t.kind === 'repayment')).toHaveLength(1);
+    expect(db.splits.map((s) => [s.amount_pence, Boolean(s.settled_by_transaction_id)]).sort()).toEqual([[10000, true], [5000, false]]);
+  });
+});
+
+test.describe('the same day as a typed-in balance (QA-09)', () => {
+  const checkedAt = new Date(Date.now() - 3600_000).toISOString();
+  const withBalanceToday = () => seed({ balance_snapshots: [{ id: '56000000-0000-4000-8000-000000000001', account_id: IDS.bank, date: today, balance_pence: 100000, updated_at: checkedAt }] });
+  const spend = async (page, amount, answer) => {
+    await page.goto('/#add');
+    await page.getByLabel('Amount', { exact: true }).fill(amount);
+    await page.getByLabel('Where', { exact: true }).fill('Test Lunch Bar');
+    await page.getByLabel('Category', { exact: true }).selectOption({ label: 'Eating out & takeaway' });
+    await page.getByLabel('Paid with', { exact: true }).selectOption({ label: 'Test Bank' });
+    const q = page.locator('fieldset.same-day-q');
+    await expect(q).toContainText('Did this happen after that?');
+    if (answer) await q.getByLabel(answer).check();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+  };
+  test('you’re asked (no guess); "after I checked" lowers the balance, "before" doesn’t count it twice', async ({ page }) => {
+    await withBalanceToday();
+    await signIn(page);
+    await spend(page, '10.00', null);
+    await expect(page.locator('.error, .form-error').first()).toContainText('before or after you checked');
+    expect((await fakeState()).transactions).toHaveLength(0);
+    await page.locator('fieldset.same-day-q').getByLabel(/After I checked/).check();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(async () => (await fakeState()).transactions.length).toBe(1);
+    expect(Date.parse((await fakeState()).transactions[0].after_balance_at)).toBe(Date.parse(checkedAt));
+    await expect(page).not.toHaveURL(/#add/);
+    await expect(await figure(page, IDS.bank)).toHaveText('£990.00');
+    await spend(page, '3.50', /Before/);
+    await expect.poll(async () => (await fakeState()).transactions.length).toBe(2);
+    await expect(page).not.toHaveURL(/#add/);
+    await expect(await figure(page, IDS.bank)).toHaveText('£990.00'); // the coffee was already in the £1,000
+    await page.reload();
+    await expect(page.locator('.acct-head .pos-figure')).toHaveText('£990.00', { timeout: 15_000 });
+  });
+  test('no question on other days or other accounts', async ({ page }) => {
+    await withBalanceToday();
+    await signIn(page);
+    await page.goto('/#add');
+    await page.getByLabel('Paid with', { exact: true }).selectOption({ label: 'Test Spending' });
+    await expect(page.locator('fieldset.same-day-q')).toHaveCount(0);
+  });
 });
 
 test.describe('undoing a repayment (QA-08)', () => {

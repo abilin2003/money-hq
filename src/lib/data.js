@@ -21,7 +21,7 @@ async function all(build, what) {
   }
 }
 
-const TX_COLUMNS = 'id, date, cycle_date, amount_pence, raw_description, note, tag, kind, status, archived, source, fingerprint, account_id, category_id, transfer_pair_id, from_savings, fund_id, bank, review, import_batch_id, legacy';
+const TX_COLUMNS = 'id, date, cycle_date, amount_pence, raw_description, note, tag, kind, status, archived, source, fingerprint, account_id, category_id, transfer_pair_id, from_savings, fund_id, after_balance_at, bank, review, import_batch_id, legacy';
 
 // Everything the app needs, loaded once after sign-in. Names are joined in here rather than in every query.
 export async function loadEverything() {
@@ -171,8 +171,8 @@ export async function addTransfer(t) {
   const outId = crypto.randomUUID(); const inId = crypto.randomUUID();
   const base = { kind: 'transfer', status: 'reviewed', source: 'manual', date: t.date, raw_description: t.raw_description, note: t.note || null };
   const rows = [
-    { ...base, id: outId, account_id: t.from, amount_pence: -t.amount_pence, fingerprint: `manual|${outId}` },
-    { ...base, id: inId, account_id: t.to, amount_pence: t.amount_pence, fingerprint: `manual|${inId}` },
+    { ...base, id: outId, account_id: t.from, amount_pence: -t.amount_pence, fingerprint: `manual|${outId}`, after_balance_at: t.afterFrom || null },
+    { ...base, id: inId, account_id: t.to, amount_pence: t.amount_pence, fingerprint: `manual|${inId}`, after_balance_at: t.afterTo || null },
   ];
   const saved = must(await supabase.from('transactions').insert(rows).select(TX_COLUMNS), 'save the move');
   must(await supabase.from('transactions').update({ transfer_pair_id: inId }).eq('id', outId), 'link the move');
@@ -194,6 +194,22 @@ export async function addPurchaseWithIous(tx, ious) {
     supabase.from('people').select('id, name').then((r) => must(r, 'load people')),
   ]);
   return { saved, splits, people };
+}
+// A repayment and every IOU it clears, saved by one database function in a single transaction (0014,
+// record_repayment): all of it or none of it. Returns { tx, splits } (that person's IOUs as they now are).
+// If the function isn't in the database yet, the error has .missing set, so the caller can use the older way.
+export async function recordRepayment(p) {
+  const res = await supabase.rpc('record_repayment', { p });
+  if (res.error) {
+    const err = new Error(`Couldn't save the repayment: ${res.error.message}`);
+    err.missing = res.error.code === 'PGRST202' || /could not find the function|schema cache/i.test(res.error.message || '');
+    throw err;
+  }
+  const [tx, splits] = await Promise.all([
+    supabase.from('transactions').select(TX_COLUMNS).eq('id', res.data).single().then((r) => must(r, 'load the repayment')),
+    supabase.from('splits').select(SPLIT_COLUMNS).eq('person_id', p.person_id).then((r) => must(r, 'load their IOUs')),
+  ]);
+  return { tx, splits };
 }
 export async function updateSplit(id, patch) {
   return must(await supabase.from('splits').update(patch).eq('id', id).select(SPLIT_COLUMNS).single(), 'change the IOU');

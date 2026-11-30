@@ -39,8 +39,36 @@ export function addPage(ctx, rerender) {
   const paid = h('select', { class: 'input', 'aria-label': st.type === 'in' ? 'Into' : st.type === 'move' ? 'From account' : 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
   const others = ctx.ref.accounts.filter((a) => a.is_active !== false);
   const toAcc = h('select', { class: 'input', 'aria-label': 'To account' }, h('option', { value: '' }, 'Choose the account…'), others.map((a) => h('option', { value: a.id, selected: a.id === st.moveTo }, a.name)));
-  toAcc.addEventListener('change', () => { st.moveTo = toAcc.value; });
-  const date = h('input', { class: 'input', type: 'date', value: st.date, 'aria-label': 'Date', onchange: (e) => { st.date = e.target.value; } });
+  toAcc.addEventListener('change', () => { st.moveTo = toAcc.value; refreshChecks(); });
+  const date = h('input', { class: 'input', type: 'date', value: st.date, 'aria-label': 'Date', onchange: (e) => { st.date = e.target.value; refreshChecks(); } });
+  paid.addEventListener('change', () => refreshChecks());
+  // QA-09: a balance you typed in earlier the same day already shows what had happened by then. For a line dated
+  // that day, ask (no default, so nothing is guessed) whether it happened after you checked.
+  st.after = st.after || {};
+  const checks = h('div', { class: 'field same-day' });
+  const checksNeeded = () => {
+    const ids = [paid.value, st.type === 'move' ? toAcc.value : null].filter(Boolean);
+    return ids.map((id) => ({ id, snap: (ctx.ref.snapshots || []).find((s) => s.account_id === id && s.date === st.date && s.updated_at) })).filter((x) => x.snap);
+  };
+  const atTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+  function refreshChecks() {
+    checks.replaceChildren(...checksNeeded().map(({ id, snap }) => {
+      const name = ctx.ref.accounts.find((a) => a.id === id)?.name || 'this account';
+      const key = `${id}|${snap.updated_at}`;
+      const opt = (value, label) => h('label', { class: 'check' }, h('input', { type: 'radio', name: `after-${id}`, value, checked: st.after[key] === value, onchange: () => { st.after[key] = value; } }), label);
+      return h('fieldset', { class: 'same-day-q', 'data-account': id },
+        h('legend', null, `You typed in ${name}’s balance${st.date === ctx.today ? ' today' : ` for ${shortDay(st.date)}`} at ${atTime(snap.updated_at)}. Did this happen after that?`),
+        opt('after', 'After I checked (it changes the balance)'), opt('before', 'Before (it’s already in that balance)'));
+    }));
+  }
+  // The answer for one account: { after_balance_at } to save, or null if it still needs answering.
+  const afterFor = (id) => {
+    const x = checksNeeded().find((c) => c.id === id);
+    if (!x) return { after_balance_at: null };
+    const a = st.after[`${id}|${x.snap.updated_at}`];
+    return a === 'after' ? { after_balance_at: x.snap.updated_at } : a === 'before' ? { after_balance_at: null } : null;
+  };
+  refreshChecks();
   // Who is this purchase for? (spending only): mine, someone paying me back, or split with others.
   const whoFor = st.type === 'out' ? forPanel(ctx, st, () => parsePence(amount.value) || 0) : null;
   amount.addEventListener('input', () => whoFor?.update());
@@ -78,6 +106,9 @@ export function addPage(ctx, rerender) {
     if (st.type === 'out') { if (!cat.value && shares.myShare > 0) { alertLine(btn, 'Choose a category.', cat); return; } category_id = cat.value || null; }
     else if (st.type === 'in') { if (!cat.value) { alertLine(btn, 'Choose what it is.', cat); return; } kind = cat.value; }
     else kind = 'transfer';
+    refreshChecks(); // the account may have been filled in for you
+    const answers = [paid.value, st.type === 'move' ? toAcc.value : null].filter(Boolean).map(afterFor);
+    if (answers.some((x) => x === null)) { alertLine(btn, 'Say whether this happened before or after you checked the balance.', checks.querySelector('input')); return; }
     const signed = out ? -p : p;
     const dupKey = `${paid.value}|${st.date}|${signed}`;
     const dups = possibleDuplicates({ date: st.date, amount_pence: signed, account_id: paid.value }, ctx.all.filter((t) => !t.archived));
@@ -89,7 +120,7 @@ export function addPage(ctx, rerender) {
     // A move is saved as both halves, linked: out of one account, into the other.
     if (st.type === 'move') {
       try {
-        const both = await addTransfer({ from: paid.value, to: toAcc.value, date: st.date, amount_pence: p, raw_description: where.value.trim(), note: note.value.trim() || null });
+        const both = await addTransfer({ from: paid.value, to: toAcc.value, date: st.date, amount_pence: p, raw_description: where.value.trim(), note: note.value.trim() || null, afterFrom: answers[0].after_balance_at, afterTo: answers[1].after_balance_at });
         for (const t of both) ctx.add(enrich(t, ctx.ref));
         st.saved = `Moved ${formatPence(p)}.`;
         if (another) rerender(); else { ctx.addState = null; location.hash = 'overview'; }
@@ -100,13 +131,13 @@ export function addPage(ctx, rerender) {
       if (shares?.ious.length) {
         // The purchase and its IOUs are saved together, all or nothing. Names match the people you already have.
         const ious = shares.ious.map((i) => ({ ...i, name: ctx.ref.people.find((x) => x.name.toLowerCase() === i.name.toLowerCase())?.name || i.name }));
-        const res = await addPurchaseWithIous({ account_id: paid.value, date: st.date, amount_pence: -p, raw_description: where.value.trim(), category_id, note: note.value.trim() || null }, ious);
+        const res = await addPurchaseWithIous({ account_id: paid.value, date: st.date, amount_pence: -p, raw_description: where.value.trim(), category_id, note: note.value.trim() || null, ...answers[0] }, ious);
         ctx.ref.people = res.people;
         ctx.ref.splits = [...ctx.ref.splits, ...res.splits];
         ctx.add(enrich(res.saved, ctx.ref));
         st.saved = `Saved ${where.value.trim()}: ${ious.map((i) => `${i.name} owes you ${formatPence(i.amount_pence)}`).join(', ')}${shares.myShare ? `; your share ${formatPence(shares.myShare)}` : ''}.`;
       } else {
-        const saved = await addTransaction({ account_id: paid.value, date: st.date, amount_pence: out ? -p : p, raw_description: where.value.trim(), kind, category_id, note: note.value.trim() || null });
+        const saved = await addTransaction({ account_id: paid.value, date: st.date, amount_pence: out ? -p : p, raw_description: where.value.trim(), kind, category_id, note: note.value.trim() || null, ...answers[0] });
         ctx.add(enrich(saved, ctx.ref));
         st.saved = `Saved ${where.value.trim()}.`;
       }
@@ -128,6 +159,7 @@ export function addPage(ctx, rerender) {
       st.type !== 'move' ? h('div', { class: 'field' }, h('label', { for: 'add-cat' }, st.type === 'out' ? 'Category' : 'What is it?'), chips, cat) : null,
       h('label', { class: 'field' }, st.type === 'in' ? 'Into' : st.type === 'move' ? 'From account' : 'Paid with', paid),
       st.type === 'move' ? h('label', { class: 'field' }, 'To account', toAcc) : null,
+      checks,
       h('div', { class: 'field' }, 'When', h('div', { class: 'chips' }, dayBtn(ctx.today, 'Today'), dayBtn(addDays(ctx.today, -1), 'Yesterday'), dayBtn(addDays(ctx.today, -2), new Date(`${addDays(ctx.today, -2)}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })), date)),
       whoFor?.el,
       h('label', { class: 'field' }, 'Note', note),

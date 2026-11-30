@@ -9,7 +9,7 @@ import { dayDiff } from '../lib/dates.js';
 import { peopleBalances } from '../lib/analytics.js';
 import { allocateRepayment, repaymentCandidates } from '../lib/ious.js';
 import { head, shortDay, alertLine } from '../ui/parts.js';
-import { settleSplit, settlePartOfSplit, updateTransaction, addTransaction, deleteTransaction, updateSplit, enrich, saveAccount } from '../lib/data.js';
+import { settleSplit, settlePartOfSplit, updateTransaction, addTransaction, deleteTransaction, updateSplit, recordRepayment, enrich, saveAccount } from '../lib/data.js';
 
 export function peoplePage(ctx, rerender) {
   const txById = Object.fromEntries(ctx.all.map((t) => [t.id, t]));
@@ -48,6 +48,25 @@ export function peoplePage(ctx, rerender) {
       if (!use && !into.value) { alertLine(confirm, 'Choose the account it went into.'); return; }
       if (!date.value) { alertLine(confirm, 'Choose the date.'); return; }
       confirm.disabled = true; confirm.textContent = 'Saving…';
+      // The safe way: one database transaction saves the repayment and every IOU it clears (all or nothing).
+      let intoId = into?.value;
+      try {
+        if (!use && intoId === '__cash') { const cash = await saveAccount({ name: 'Cash', type: 'cash', institution: null, import_format: 'manual' }); ctx.ref.accounts = [...ctx.ref.accounts, cash]; intoId = cash.id; }
+        const res = await recordRepayment(use
+          ? { person_id: p.id, amount_pence: pence, use_id: use.id, note: [use.note, note.value.trim()].filter(Boolean).join(' · ') || null }
+          : { person_id: p.id, amount_pence: pence, account_id: intoId, date: date.value, raw_description: `${p.name}: paid back`, note: note.value.trim() || null });
+        const tx = enrich(res.tx, ctx.ref);
+        if (use) ctx.replace(tx); else { ctx.add(tx); ctx.lastRepayAccount = intoId; }
+        ctx.ref.splits = [...ctx.ref.splits.filter((s) => s.person_id !== p.id), ...res.splits];
+        st.open = null;
+        st.done = `${p.name} paid back ${formatPence(pence)}.${plan.owedAfter ? ` Still owes ${formatPence(plan.owedAfter)}.` : ' All settled.'}`;
+        ctx.refresh();
+        rerender();
+        return;
+      } catch (err) {
+        if (!err.missing) { confirm.disabled = false; confirm.textContent = 'Confirm'; alertLine(confirm, `${err.message} Nothing was saved, so you can try again.`); return; }
+      }
+      // Until that database function is installed: the older way, several saves undone if one fails.
       // A repayment is several saves (the payment, then each IOU it clears). If one fails, the ones already made
       // are undone, so you're never left with money counted as paid back while the IOU still shows as owed.
       const splitsBefore = ctx.ref.splits;
@@ -63,7 +82,6 @@ export function peoplePage(ctx, rerender) {
           ctx.replace(tx);
         } else {
           // Cash: the first time, a Cash account is set up for you (paying cash into the bank later is a Move).
-          let intoId = into.value;
           if (intoId === '__cash') { const cash = await saveAccount({ name: 'Cash', type: 'cash', institution: null, import_format: 'manual' }); ctx.ref.accounts = [...ctx.ref.accounts, cash]; intoId = cash.id; }
           tx = enrich(await addTransaction({ account_id: intoId, date: date.value, amount_pence: pence, raw_description: `${p.name}: paid back`, kind: 'repayment', category_id: null, note: note.value.trim() || null }), ctx.ref);
           created = true;

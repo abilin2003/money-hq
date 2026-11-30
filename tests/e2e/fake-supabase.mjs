@@ -82,12 +82,45 @@ export function createFakeSupabase() {
     const snapshot = structuredClone(db);
     try {
       const id = tx.id || randomUUID();
-      table('transactions').push(fill('transactions', { id, account_id: tx.account_id, date: tx.date, amount_pence: Number(tx.amount_pence), raw_description: tx.raw_description || '', note: tx.note || null, kind: 'spend', status: 'reviewed', category_id: tx.category_id || null, tag: tx.tag || null, from_savings: Boolean(tx.from_savings), fund_id: tx.fund_id || null, fingerprint: `manual|${id}`, source: 'manual' }));
+      table('transactions').push(fill('transactions', { id, account_id: tx.account_id, date: tx.date, amount_pence: Number(tx.amount_pence), raw_description: tx.raw_description || '', note: tx.note || null, kind: 'spend', status: 'reviewed', category_id: tx.category_id || null, tag: tx.tag || null, from_savings: Boolean(tx.from_savings), fund_id: tx.fund_id || null, after_balance_at: tx.after_balance_at || null, fingerprint: `manual|${id}`, source: 'manual' }));
       for (const i of list) {
         const name = String(i.name).trim();
         let p = table('people').find((x) => x.name === name);
         if (!p) { p = fill('people', { name }); table('people').push(p); }
         table('splits').push(fill('splits', { transaction_id: id, person_id: p.id, amount_pence: Number(i.amount_pence), due_date: i.due_date || null, note: i.note || null }));
+      }
+      return id;
+    } catch (e) { db = snapshot; throw e; }
+  }
+
+  // record_repayment (supabase/pending/0014): the repayment and the IOUs it clears, all or nothing.
+  function recordRepayment({ p }) {
+    const amt = Number(p.amount_pence);
+    if (!(amt > 0)) throw new Error('Type the amount they paid');
+    const open = table('splits').filter((s) => s.person_id === p.person_id && !s.settled_by_transaction_id);
+    const owed = open.reduce((a, s) => a + s.amount_pence, 0);
+    if (!owed) throw new Error('They don’t owe you anything');
+    if (amt > owed) throw new Error('That’s more than they owe');
+    const snapshot = structuredClone(db);
+    try {
+      let id;
+      if (p.use_id) {
+        const t = table('transactions').find((x) => x.id === p.use_id && x.amount_pence === amt && x.kind !== 'transfer');
+        if (!t) throw new Error('That payment can’t be used');
+        Object.assign(t, { kind: 'repayment', category_id: null, status: 'reviewed', note: p.note || null });
+        id = t.id;
+      } else {
+        if (!table('accounts').some((a) => a.id === p.account_id) || !/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) throw new Error('invalid account or date');
+        id = randomUUID();
+        table('transactions').push(fill('transactions', { id, account_id: p.account_id, date: p.date, amount_pence: amt, raw_description: p.raw_description || '', note: p.note || null, kind: 'repayment', status: 'reviewed', fingerprint: `manual|${id}`, source: 'manual' }));
+      }
+      const dateOf = (s) => table('transactions').find((t) => t.id === s.transaction_id)?.date || '';
+      let left = amt;
+      for (const s of [...open].sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || a.amount_pence - b.amount_pence)) {
+        if (left <= 0) break;
+        const live = table('splits').find((x) => x.id === s.id);
+        if (live.amount_pence <= left) { live.settled_by_transaction_id = id; left -= live.amount_pence; }
+        else { const rest = live.amount_pence - left; Object.assign(live, { amount_pence: left, settled_by_transaction_id: id }); table('splits').push(fill('splits', { transaction_id: s.transaction_id, person_id: s.person_id, amount_pence: rest })); left = 0; }
       }
       return id;
     } catch (e) { db = snapshot; throw e; }
@@ -123,12 +156,15 @@ export function createFakeSupabase() {
     if (!m) return json(res, 404, { message: `Not in the fake: ${path}` });
     const [, rpc, name] = m;
     if (failNext && (!failNext.table || failNext.table === name) && (!failNext.method || failNext.method === req.method)) {
+      const missing = failNext.missing;
       failNext = null;
+      if (missing) return pgError(res, 404, `Could not find the function public.${name} in the schema cache (test)`, 'PGRST202');
       return pgError(res, 500, 'Simulated database failure (test)');
     }
     if (rpc) {
-      if (name !== 'add_purchase_with_ious') return pgError(res, 404, `No such function: ${name}`);
-      try { return json(res, 200, addPurchaseWithIous(data)); } catch (e) { return pgError(res, 400, e.message); }
+      const fn = { add_purchase_with_ious: addPurchaseWithIous, record_repayment: recordRepayment }[name];
+      if (!fn) return pgError(res, 404, `No such function: ${name}`, 'PGRST202');
+      try { return json(res, 200, fn(data)); } catch (e) { return pgError(res, 400, e.message); }
     }
     const params = url.searchParams;
     const filters = filtersOf(params);
