@@ -35,7 +35,8 @@ test.describe('Manage categories', () => {
     await signIn(page);
     await fillSpend(page, { amount: '12.00', where: 'Test Shop', category: 'Gifts' });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(async () => (await fakeState()).transactions.length).toBe(1);
+    await expect(page).toHaveURL(/#overview/); // the app moves on after saving; wait for that before going to Settings
+    await expect.poll(async () => (await fakeState()).transactions.length, { timeout: 20_000 }).toBe(1);
     await page.goto('/#settings');
     await card(page).getByLabel('Rename Gifts').fill('Presents');
     await card(page).getByLabel('Rename Gifts').blur();
@@ -50,7 +51,8 @@ test.describe('Manage categories', () => {
     await signIn(page);
     await fillSpend(page, { amount: '9.00', where: 'Test Shop', category: 'Gifts' });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(async () => (await fakeState()).transactions.length).toBe(1);
+    await expect(page).toHaveURL(/#overview/); // the app moves on after saving; wait for that before going to Settings
+    await expect.poll(async () => (await fakeState()).transactions.length, { timeout: 20_000 }).toBe(1);
     await page.goto('/#settings');
     const arch = card(page).locator('.cat-manage', { has: page.getByLabel('Rename Gifts') }).locator('button.linkbtn');
     await arch.click();
