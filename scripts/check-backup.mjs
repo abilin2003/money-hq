@@ -9,7 +9,13 @@ import { BACKUP_TABLES } from '../src/lib/backup-tables.js';
 
 const file = process.argv[2];
 if (!file || !fs.existsSync(file)) { console.error('Give the backup file: npm run backup:check -- "<path to the .json file>"'); process.exit(2); }
-const ask = (q) => new Promise((done) => { const rl = readline.createInterface({ input: process.stdin, output: process.stdout }); rl.question(q, (a) => { rl.close(); done(a); }); });
+// The password is typed in your own terminal and never shown: nothing is echoed (not even stars).
+const ask = (q) => new Promise((done) => {
+  process.stdout.write(q);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl._writeToOutput = () => {}; // don't echo what's typed
+  rl.question('', (a) => { rl.close(); process.stdout.write('\n'); done(a); });
+});
 
 let obj = JSON.parse(fs.readFileSync(file, 'utf8'));
 if (isEncryptedBackup(obj)) {
@@ -32,6 +38,11 @@ const dangling = [
   ['IOUs → repayments', (t.splits || []).filter((r) => r.settled_by_transaction_id && !tx.has(r.settled_by_transaction_id)).length],
   ['moves → other half', (t.transactions || []).filter((r) => r.transfer_pair_id && !tx.has(r.transfer_pair_id)).length],
   ['balances → accounts', (t.balance_snapshots || []).filter((r) => !acc.has(r.account_id)).length],
+  ['transactions → categories', (t.transactions || []).filter((r) => r.category_id && !ids('categories').has(r.category_id)).length],
+  ['categories → buckets', (t.categories || []).filter((r) => r.bucket_id && !ids('buckets').has(r.bucket_id)).length],
+  ['budgets → cycles or buckets', (t.budgets || []).filter((r) => !ids('cycles').has(r.cycle_id) || !ids('buckets').has(r.bucket_id)).length],
+  ['goals, funds, bills, imports → accounts', ['goals', 'sinking_funds', 'recurring', 'import_batches'].reduce((n, k) => n + (t[k] || []).filter((r) => r.account_id && !acc.has(r.account_id)).length, 0)],
+  ['amounts that aren’t whole pence', Object.values(t).flat().reduce((n, r) => n + Object.entries(r || {}).filter(([k, v]) => k.endsWith('_pence') && v !== null && !Number.isInteger(Number(v))).length, 0)],
 ].filter(([, n]) => n);
 for (const [what, n] of dangling) problems.push(`${n} broken link(s): ${what}`);
 
