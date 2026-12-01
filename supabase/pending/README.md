@@ -1,14 +1,16 @@
-# Database changes waiting for approval
+# Production rollout of migrations 0013-0015 (QA-15, QA-07, QA-09)
 
-These are **not** in `supabase/migrations/` yet, so nothing applies them (including `npm run test-db:schema`).
-Each one is additive: no existing data is changed or deleted.
+The migrations now live in `supabase/migrations/` (the project's record of every database change). Like 0001-0012
+they are run by hand in the SQL Editor; Supabase's own migration history isn't used. Already applied and tested in
+money-hq-test.
 
-1. `npm run test-db:pending`, then paste `test-results/test-db-pending.sql` into the **money-hq-test** project's
-   SQL Editor (check the project name at the top first) and run it.
-2. `npm run test:db`: `tests/integration/pending.db.test.js` stops skipping and proves each change.
-3. Only with your approval: move the files into `supabase/migrations/`, run them in production's SQL Editor,
-   then deploy the branch `db-changes-awaiting-approval` (its app code uses them).
+1. **Backup**: a password-protected backup checked with `npm run backup:check -- "<file>"`.
+2. **Before**: run the "BEFORE" query in `checks.sql` in production: every count must be 0.
+3. **Apply (only with approval)**: `npm run db:production-sql`, then paste `test-results/production-0013-0015.sql`
+   into the SQL Editor of **money-hq** (check the name at the top). One transaction: all three or none.
+4. **After**: run the "AFTER" queries in `checks.sql`: 12 new policies, both functions, `answered` = 0.
+5. Check the live app loads and balances are unchanged, then deploy `db-changes-awaiting-approval`.
 
-- `0013_own_accounts_only.sql` (QA-15): rows can only point at your own accounts.
-- `0014_record_repayment.sql` (QA-07): a repayment and every IOU it clears are saved in one transaction.
-- `0015_after_balance.sql` (QA-09): remembers "this happened after I checked my balance" on a line.
+`rollback.sql` undoes all three without touching financial data. Safe only BEFORE step 5's deploy; after it,
+redeploy the previous app instead and leave the additions in place (dropping the column loses "after I checked"
+answers and breaks the new app).
