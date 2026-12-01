@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const dir = 'supabase/pending';
-const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+const files = fs.readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort(); // the migrations only (not checks.sql or rollback.sql)
 const sql = files.map((f) => `-- ===== ${f} =====\n${fs.readFileSync(path.join(dir, f), 'utf8')}`).join('\n\n');
 fs.mkdirSync('test-results', { recursive: true });
 fs.writeFileSync('test-results/test-db-pending.sql', `-- Money HQ: database changes waiting for approval, for the TEST project (money-hq-test) ONLY.\n\n${sql}\n`);
