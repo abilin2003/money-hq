@@ -16,6 +16,7 @@
     "test-db:schema": "node scripts/test-db-schema.mjs",
     "test-db:pending": "node scripts/test-db-pending.mjs",
     "backup:check": "node scripts/check-backup.mjs",
+    "reconcile": "node scripts/reconcile-account.mjs",
     "db:production-sql": "node scripts/production-sql.mjs",
     "check:quick": "vitest run && vite build",
     "check": "vitest run && vite build && playwright test",
