@@ -3,6 +3,7 @@
 // category you used there last, the account you paid with last time is remembered, and Save stays on screen.
 import { payFromAccounts, receiveAccounts, checkMoneyOut } from '../lib/spend-accounts.js';
 import { h } from '../ui/dom.js';
+import { captureDraft, restoreDraft, draftHasValues } from '../ui/draft.js';
 import { parsePence } from '../lib/money.js';
 import { addDays } from '../lib/dates.js';
 import { head, alertLine, clearInvalid } from '../ui/parts.js';
@@ -13,11 +14,21 @@ import { possibleDuplicates } from '../lib/interpret.js';
 import { formatPence } from '../lib/money.js';
 import { shortDay } from '../ui/parts.js';
 
+// What you've typed is kept when you leave the Add page (it's there when you come back) and before the tab is
+// closed or reloaded you're asked first. Close (✕) is the only way to throw it away.
+let current = null;
+const card = () => document.querySelector('.add-card');
+window.addEventListener('hashchange', (e) => { if (current && new URL(e.oldURL).hash.startsWith('#add') && card()) current.draft = { ...current.draft, ...captureDraft(card()) }; });
+window.addEventListener('beforeunload', (e) => { if (location.hash.startsWith('#add') && draftHasValues(captureDraft(card()))) { e.preventDefault(); e.returnValue = ''; } });
+
 export function addPage(ctx, rerender) {
   const st = ctx.addState || (ctx.addState = { type: 'out', date: ctx.today, saved: null, mode: 'one' });
+  current = st;
+  // Redrawing the form (another day, another type) keeps everything typed so far.
+  const redraw = () => { if (card()) st.draft = { ...st.draft, ...captureDraft(card()) }; rerender(); };
   // Leave without adding anything: back to where you came from (or the Overview), forgetting what was typed.
   const close = h('button', { class: 'btn add-close', type: 'button', 'aria-label': 'Close without adding', onclick: () => { ctx.addState = null; ctx.sayState = null; location.hash = ctx.cameFrom || 'overview'; } }, h('span', { 'aria-hidden': 'true' }, '✕'), ' Close');
-  const modeBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String((st.mode || 'one') === id), onclick: () => { st.mode = id; rerender(); } }, label);
+  const modeBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String((st.mode || 'one') === id), onclick: () => { st.mode = id; redraw(); } }, label);
   const modes = h('div', { class: 'seg wide add-mode', role: 'group', 'aria-label': 'How to add' }, modeBtn('one', 'Type one'), modeBtn('say', 'Say or paste'));
   if (st.mode === 'say') return h('div', { class: 'page narrow' }, head('Add transactions', null, close), modes, sayPanel(ctx, rerender));
   const account = ctx.ref.accounts.find((a) => a.id === ctx.lastAddAccount) || ctx.ref.accounts.find((a) => a.name === 'Revolut') || ctx.ref.accounts[0];
@@ -29,16 +40,16 @@ export function addPage(ctx, rerender) {
   const counts = new Map();
   for (const t of recent.slice(0, 150)) counts.set(t.category_id, (counts.get(t.category_id) || 0) + 1);
   const topCats = [...counts].sort((a, b) => b[1] - a[1]).map(([id]) => ctx.ref.categories.find((c) => c.id === id && c.is_active)).filter(Boolean).slice(0, 6);
-  const amount = h('input', { class: 'input money big-input', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autofocus: true, enterkeyhint: 'next' });
-  const where = h('input', { class: 'input', placeholder: st.type === 'in' ? 'Who from, e.g. Kevin' : st.type === 'move' ? 'What for, e.g. Savings' : 'Where, e.g. Tesco', 'aria-label': st.type === 'in' ? 'From' : st.type === 'move' ? 'What for (optional)' : 'Where', list: st.type === 'out' ? 'shop-list' : null, autocomplete: 'off', enterkeyhint: 'next',
+  const amount = h('input', { 'data-draft': 'amount', class: 'input money big-input', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autofocus: true, enterkeyhint: 'next' });
+  const where = h('input', { 'data-draft': 'where', class: 'input', placeholder: st.type === 'in' ? 'Who from, e.g. Kevin' : st.type === 'move' ? 'What for, e.g. Savings' : 'Where, e.g. Tesco', 'aria-label': st.type === 'in' ? 'From' : st.type === 'move' ? 'What for (optional)' : 'Where', list: st.type === 'out' ? 'shop-list' : null, autocomplete: 'off', enterkeyhint: 'next',
     onchange: () => { const k = where.value.trim().toLowerCase(); const c = lastCat.get(k); if (st.type === 'out' && c && !cat.value) { cat.value = c; markChips(); } const a = lastAcc.get(k); if (a && paidTouched === false) { paid.value = a; } } });
   let paidTouched = false;
-  const cat = h('select', { class: 'input', id: 'add-cat', 'aria-label': 'Category' }, h('option', { value: '' }, st.type === 'out' ? 'Category…' : 'What is it?'),
+  const cat = h('select', { 'data-draft': `category-${st.type}`, class: 'input', id: 'add-cat', 'aria-label': 'Category' }, h('option', { value: '' }, st.type === 'out' ? 'Category…' : 'What is it?'),
     st.type === 'out' ? ctx.ref.buckets.map((b) => h('optgroup', { label: b.name }, ctx.ref.categories.filter((c) => c.is_active && c.bucket_id === b.id).map((c) => h('option', { value: c.id }, c.name))))
       : st.type === 'in' ? [['repayment', 'A friend paying me back'], ['income', 'Income'], ['refund', 'Refund']].map(([v, l]) => h('option', { value: v }, l)) : null);
-  const paid = h('select', { class: 'input', 'aria-label': st.type === 'in' ? 'Into' : st.type === 'move' ? 'From account' : 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
+  const paid = h('select', { 'data-draft': 'account', class: 'input', 'aria-label': st.type === 'in' ? 'Into' : st.type === 'move' ? 'From account' : 'Paid with', onchange: (e) => { ctx.lastAddAccount = e.target.value; paidTouched = true; } }, (st.type === 'in' ? receiveAccounts(ctx.ref.accounts) : payFromAccounts(ctx.ref.accounts)).map((a) => h('option', { value: a.id, selected: a.id === account?.id }, a.name)));
   const others = ctx.ref.accounts.filter((a) => a.is_active !== false);
-  const toAcc = h('select', { class: 'input', 'aria-label': 'To account' }, h('option', { value: '' }, 'Choose the account…'), others.map((a) => h('option', { value: a.id, selected: a.id === st.moveTo }, a.name)));
+  const toAcc = h('select', { 'data-draft': 'to-account', class: 'input', 'aria-label': 'To account' }, h('option', { value: '' }, 'Choose the account…'), others.map((a) => h('option', { value: a.id, selected: a.id === st.moveTo }, a.name)));
   toAcc.addEventListener('change', () => { st.moveTo = toAcc.value; refreshChecks(); });
   const date = h('input', { class: 'input', type: 'date', value: st.date, 'aria-label': 'Date', onchange: (e) => { st.date = e.target.value; refreshChecks(); } });
   paid.addEventListener('change', () => refreshChecks());
@@ -72,19 +83,19 @@ export function addPage(ctx, rerender) {
   // Who is this purchase for? (spending only): mine, someone paying me back, or split with others.
   const whoFor = st.type === 'out' ? forPanel(ctx, st, () => parsePence(amount.value) || 0) : null;
   amount.addEventListener('input', () => whoFor?.update());
-  const note = h('input', { class: 'input', placeholder: 'Note (optional)', 'aria-label': 'Note' });
+  const note = h('input', { 'data-draft': 'note', class: 'input', placeholder: 'Note (optional)', 'aria-label': 'Note' });
 
   const chips = st.type === 'out' && topCats.length ? h('div', { class: 'chips quickcats', role: 'group', 'aria-label': 'Your most-used categories' },
     topCats.map((c) => h('button', { type: 'button', class: 'chip-btn', 'data-id': c.id, 'aria-pressed': 'false', onclick: () => { cat.value = c.id; markChips(); } }, c.name))) : null;
   const markChips = () => chips?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === cat.value)));
   cat.addEventListener('change', () => markChips());
-  const typeBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(st.type === id), onclick: () => { st.type = id; rerender(); } }, label);
-  const dayBtn = (iso, label) => h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(st.date === iso), onclick: () => { st.date = iso; date.value = iso; rerender(); } }, label);
+  const typeBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(st.type === id), onclick: () => { st.type = id; redraw(); } }, label);
+  const dayBtn = (iso, label) => h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(st.date === iso), onclick: () => { st.date = iso; date.value = iso; redraw(); } }, label);
 
   // One save at a time: a second tap (or the other Save button) while saving does nothing, so a purchase can
   // never be saved twice. The message for a refused save names the field and keeps everything you typed.
   let saving = false;
-  const busy = (on) => { saving = on; saveBtn.disabled = on; againBtn.disabled = on; };
+  const busy = (on) => { saving = on; saveBtn.disabled = on; againBtn.disabled = on; saveBtn.textContent = on ? 'Saving…' : 'Save'; saveBtn.setAttribute('aria-busy', String(on)); };
   async function save(another, btn) {
     if (saving) return;
     busy(true);
@@ -123,7 +134,7 @@ export function addPage(ctx, rerender) {
         const both = await addTransfer({ from: paid.value, to: toAcc.value, date: st.date, amount_pence: p, raw_description: where.value.trim(), note: note.value.trim() || null, afterFrom: answers[0].after_balance_at, afterTo: answers[1].after_balance_at });
         for (const t of both) ctx.add(enrich(t, ctx.ref));
         st.saved = `Moved ${formatPence(p)}.`;
-        if (another) rerender(); else { ctx.addState = null; location.hash = 'overview'; }
+        if (another) { st.draft = null; st.owedTouched = false; rerender(); } else { ctx.flash = `✓ ${st.saved}`; ctx.addState = null; location.hash = 'overview'; }
       } catch (err) { alertLine(btn, `Not saved: ${err.message}`); }
       return;
     }
@@ -142,13 +153,13 @@ export function addPage(ctx, rerender) {
         st.saved = `Saved ${where.value.trim()}.`;
       }
       if (another) st.for = 'mine';
-      if (another) rerender(); else { ctx.addState = null; location.hash = 'overview'; }
+      if (another) { st.draft = null; st.owedTouched = false; rerender(); } else { ctx.flash = `✓ ${st.saved}`; ctx.addState = null; location.hash = 'overview'; }
     } catch (err) { alertLine(btn, `Not saved: ${err.message}`); }
   }
   const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: (e) => save(false, e.currentTarget) }, 'Save');
   const againBtn = h('button', { class: 'btn', type: 'button', onclick: (e) => save(true, e.currentTarget) }, 'Save and add another');
 
-  return h('div', { class: 'page narrow' },
+  const pageEl = h('div', { class: 'page narrow' },
     head('Add a transaction', null, close),
     modes,
     st.saved ? h('p', { class: 'chip', role: 'status' }, st.saved) : null,
@@ -166,4 +177,14 @@ export function addPage(ctx, rerender) {
       h('datalist', { id: 'people-list' }, ctx.ref.people.map((p) => h('option', { value: p.name }))),
       h('datalist', { id: 'shop-list' }, [...lastCat.keys()].slice(0, 40).map((k) => h('option', { value: recent.find((t) => t.raw_description.toLowerCase() === k).raw_description }))),
       h('div', { class: 'chips add-actions' }, saveBtn, againBtn)));
+  if (st.draft) {
+    const form = pageEl.querySelector('.add-card');
+    whoFor?.ensureRows(Object.keys(st.draft).filter((k) => k.startsWith('Their name#')).length);
+    restoreDraft(form, st.draft);
+    date.value = st.date; // the day chosen wins over the one typed before
+    markChips?.();
+    whoFor?.update();
+    refreshChecks();
+  }
+  return pageEl;
 }

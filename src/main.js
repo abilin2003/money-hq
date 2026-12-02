@@ -125,6 +125,8 @@ function render() {
       h('p', { class: 'muted small' }, `Details: ${err.message}`),
       h('div', { class: 'chips' }, h('button', { class: 'btn primary', type: 'button', onclick: () => render() }, 'Try again'), h('a', { href: '#overview', class: 'btn tap' }, 'Overview'))));
   }
+  // A confirmation from the page you just left (e.g. "✓ Saved Tesco." after Add), shown once where you land.
+  if (ctx.flash && route !== 'add') { page.prepend(h('p', { class: 'chip flash', role: 'status' }, ctx.flash)); ctx.flash = null; }
   main.append(page);
   const y = window.scrollY;
   show(root);

@@ -25,8 +25,8 @@ export function forPanel(ctx, st, totalOf) {
   // Starts as the whole purchase (a real number you can see and change) and follows the amount above until you
   // type your own figure, which is then never overwritten.
   const owed = h('input', { class: 'input money', inputmode: 'decimal', placeholder: '0.00', value: money(totalOf() || null), 'aria-label': 'Amount they owe you' });
-  let owedTouched = false;
-  owed.addEventListener('input', () => { owedTouched = true; });
+  let owedTouched = Boolean(st.owedTouched); // remembered, so a redraw doesn't start following the total again
+  owed.addEventListener('input', () => { owedTouched = true; st.owedTouched = true; });
   const followTotal = () => { if (!owedTouched) owed.value = money(totalOf() || null); };
   const due = h('input', { class: 'input', type: 'date', 'aria-label': 'Expected repayment date (optional)' });
   const reason = h('input', { class: 'input', placeholder: 'e.g. Christmas present for my brother', 'aria-label': 'What it was for (optional)' });
@@ -118,5 +118,7 @@ export function forPanel(ctx, st, totalOf) {
     }
     return planShares(total, 'mine');
   }
-  return { el, read, update };
+  // Enough split rows for what was typed before a redraw (restored by the Add page).
+  const ensureRows = (n) => { while (rows.querySelectorAll('.split-row').length < n) addRow(); };
+  return { el, read, update, ensureRows };
 }
