@@ -3,23 +3,17 @@
 // nothing is stored or sent anywhere). The file stays where it is: keep it private, never in this folder's git.
 // Usage: npm run backup:check -- "C:\path\to\money-hq-backup-encrypted-2026-12-01.json"
 import fs from 'node:fs';
-import readline from 'node:readline';
+import { ask, PromptError } from './lib/prompt.mjs';
 import { isEncryptedBackup, decryptText } from '../src/lib/crypto.js';
 import { BACKUP_TABLES } from '../src/lib/backup-tables.js';
 
 const file = process.argv[2];
 if (!file || !fs.existsSync(file)) { console.error('Give the backup file: npm run backup:check -- "<path to the .json file>"'); process.exit(2); }
-// The password is typed in your own terminal and never shown: nothing is echoed (not even stars).
-const ask = (q) => new Promise((done) => {
-  process.stdout.write(q);
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-  rl._writeToOutput = () => {}; // don't echo what's typed
-  rl.question('', (a) => { rl.close(); process.stdout.write('\n'); done(a); });
-});
 
 let obj = JSON.parse(fs.readFileSync(file, 'utf8'));
 if (isEncryptedBackup(obj)) {
-  const pw = process.env.MHQ_BACKUP_PASSWORD || await ask('Backup password (not shown anywhere else, not saved): ');
+  let pw = process.env.MHQ_BACKUP_PASSWORD;
+  if (!pw) { try { pw = await ask('Backup password (hidden, not saved): ', { hidden: true }); } catch (err) { console.error(err instanceof PromptError ? err.message : err.message); process.exit(2); } }
   try { obj = JSON.parse(await decryptText(obj, pw)); } catch { console.error('FAILED: wrong password, or the file is damaged.'); process.exit(1); }
 }
 const problems = [];

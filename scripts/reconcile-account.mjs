@@ -5,7 +5,7 @@
 // out separately, so the two can be compared.
 // Usage: npm run reconcile -- "Ulster"            (part of the account's name; default "Ulster")
 import fs from 'node:fs';
-import readline from 'node:readline';
+import { ask, PromptError } from './lib/prompt.mjs';
 import { createClient } from '@supabase/supabase-js';
 import { accountBalance } from '../src/lib/balances.js';
 import { afterSnapshot } from '../src/lib/position.js';
@@ -16,19 +16,20 @@ const key = process.env.RECONCILE_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY;
 if (!url || !key || /secret|service_role/i.test(key)) { console.error('Needs .env.local with the app’s address and publishable key.'); process.exit(2); }
 const nameLike = (process.argv[2] || 'Ulster').toLowerCase();
 const since = process.argv[3] || '2026-12-01';
-const ask = (q, hidden) => new Promise((done) => {
-  process.stdout.write(q);
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-  if (hidden) rl._writeToOutput = () => {};
-  rl.question('', (a) => { rl.close(); if (hidden) process.stdout.write('\n'); done(a.trim()); });
-});
 const gbp = (p) => `${p < 0 ? '−' : ''}£${(Math.abs(p) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const londonToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
 const londonTime = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'not recorded');
 
 const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-const email = process.env.RECONCILE_EMAIL || await ask('Money HQ email: ');
-const password = process.env.RECONCILE_PASSWORD || await ask('Money HQ password (hidden, not saved): ', true);
+let email; let password;
+try {
+  email = process.env.RECONCILE_EMAIL || await ask('Money HQ email: ');
+  password = process.env.RECONCILE_PASSWORD || await ask('Money HQ password (hidden, not saved): ', { hidden: true });
+} catch (err) {
+  console.error(err instanceof PromptError ? err.message : `Couldn’t read your answer: ${err.message}`);
+  process.exit(err?.message === 'Cancelled.' ? 130 : 2);
+}
+if (!email || !password) { console.error('An email and a password are both needed. Nothing was read.'); process.exit(2); }
 const { error: signInError } = await db.auth.signInWithPassword({ email, password });
 if (signInError) { console.error(`Couldn’t sign in: ${signInError.message}`); process.exit(1); }
 try {
