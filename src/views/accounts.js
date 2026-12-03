@@ -12,6 +12,7 @@ import { kindTag } from './overview.js';
 import { fundsOf } from './state.js';
 import { ago } from '../lib/planning.js';
 import { afterSnapshot } from '../lib/position.js';
+import { creditCard } from './credit.js';
 
 const TYPE = { current: 'Current account', credit_card: 'Credit card', savings: 'Savings', isa: 'ISA', investment: 'Investments', pension: 'Pension' };
 const tagOf = (b) => (b.status === 'unknown' ? 'not verified' : b.status);
@@ -152,6 +153,7 @@ export function accountPage(ctx, rerender, id) {
       h('p', { class: 'pos-sub' }, b.verifiedDate ? `Verified ${formatPence(Math.abs(b.verifiedPence))}${debt ? ' owed' : ''} on ${shortDay(b.verifiedDate)} (${ago(b.verifiedDate, ctx.today)})` : 'No balance typed in yet: type today’s below to start tracking it.'),
       since.length ? h('p', { class: 'muted small' }, `Since then: ${formatPence(inSince)} in, ${formatPence(outSince)} out, over ${since.length} line${since.length === 1 ? '' : 's'}.`) : null,
       b.pending.count ? h('p', { class: 'warn small' }, `${b.pending.count} line${b.pending.count === 1 ? '' : 's'} in your inbox (${b.pending.pence < 0 ? '−' : '+'}${formatPence(Math.abs(b.pending.pence))}) not counted yet. `, h('a', { href: '#inbox' }, 'Review')) : null),
+    debt ? creditCard(ctx, a, rerender) : null,
     h('section', { class: 'card', 'aria-labelledby': 'vb-h' },
       h('h2', { id: 'vb-h' }, 'Verify the balance'),
       h('p', { class: 'muted small', style: { marginTop: 0 } }, debt ? 'Type what your card statement or app says you owe. It’s saved as a dated balance; your transactions aren’t changed.' : 'Type what your bank app shows. It’s saved as a dated balance and becomes the new starting point; your transactions aren’t changed.'),

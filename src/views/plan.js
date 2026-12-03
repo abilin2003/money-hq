@@ -6,6 +6,7 @@ import { planTotals, fundNeedPerCycle } from '../lib/budget.js';
 import { head, shortDay, alertLine } from '../ui/parts.js';
 import { saveSettings, saveBudgets, ensureCycle, saveFund, addSnapshot } from '../lib/data.js';
 import { currentCycle, budgetsExact, budgetsFor, paydaysOf, usualDay, cardSpendBefore, fundsOf } from './state.js';
+import { oneOffIds } from './oneoff.js';
 import { cycleFor, cycleName } from '../lib/cycles.js';
 import { isIsoDate } from '../lib/dates.js';
 import { fundStatus, cardOwed, isCardLine } from '../lib/position.js';
@@ -76,7 +77,8 @@ export function planPage(ctx, rerender, param) {
   if (!draft.dirty && !draft.copied) save.disabled = true;
 
   const plansNow = { ...(ctx.ref.settings?.extra?.plans || {}), [c.start]: { items: draft.items } };
-  const funds = fundsOf(ctx).map((f) => {
+  const oneOff = oneOffIds(ctx); // one-off spending plans live on Goals, not among the payday sinking funds
+  const funds = fundsOf(ctx).filter((f) => !oneOff.has(f.id)).map((f) => {
     const need = fundNeedPerCycle(f, ctx.today);
     const fs = fundStatus(f, plansNow, ctx.today);
     return h('div', { class: 'planrow fundrow' },

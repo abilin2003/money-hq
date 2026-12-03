@@ -20,6 +20,7 @@ import { resolvePeriod } from '../lib/period.js';
 import { shortDay, dayLabel, pounds, bar, inCycle } from '../ui/parts.js';
 import { paceChart } from '../ui/charts.js';
 import { cycleState, cycleFigures, currentCycle, budgetsFor } from './state.js';
+import { allowanceWorkings, spentWorkings } from '../lib/essentials.js';
 import { MIN_DAYS_TO_PROJECT, alignToCycle } from '../lib/planning.js';
 import { myAccounts, balancesOf, owedToYou } from './accounts.js';
 import { trackedNetWorth } from '../lib/balances.js';
@@ -55,6 +56,28 @@ function cashLine(cash, safe, waiting = 0) {
   const safeCash = Math.max(0, Math.min(safe.total, cash.available));
   return [h('p', { class: `pos-check ${cash.available < safe.total ? 'warn' : ''}` }, kindTag(cash.status), ` Safe-to-spend cash: ${formatPence(safeCash)}`,
     cash.available < safe.total ? ` (your accounts hold ${formatPence(Math.max(0, cash.available))} after bills, less than the allowance)` : ` (your accounts hold ${formatPence(cash.total)})`), pendingNote(waiting)];
+}
+
+// "How this is worked out": the sums behind a headline tile, line by line, ending on the headline figure.
+const workRow = (label, pence, { strong = false, cls = '' } = {}) => h('div', { class: `work-row${strong ? ' strong' : ''}` }, h('span', null, label), h('span', { class: cls }, `${pence < 0 ? '−' : ''}${formatPence(Math.abs(pence))}`));
+function allowanceDetails(w) {
+  return h('details', { class: 'workings' }, h('summary', null, 'How this is worked out'),
+    w.rows.map((r) => workRow(`${r.bucket}: ${formatPence(r.total)} budget${r.carried ? ` (incl. ${formatPence(r.carried)} carried over)` : ''} − ${formatPence(r.spent)} spent`, r.left, { cls: r.left < 0 ? 'over' : '' })),
+    workRow('Left in your budgets', w.left, { strong: true }),
+    w.billsDue.map((b) => workRow(`Bill still to come: ${b.name}`, -b.amount_pence)),
+    w.reserve ? workRow('Kept back (reserve)', -w.reserve) : null,
+    workRow('Spending allowance left', w.allowance, { strong: true }),
+    w.short ? h('p', { class: 'over small' }, `Budgets, bills and reserve come to ${formatPence(w.short)} more than is left, so the allowance shows £0.`) : null,
+    h('p', { class: 'muted small' }, `${formatPence(w.perDay)} a day for ${w.daysLeft} day${w.daysLeft === 1 ? '' : 's'}. Spending without a budget and one-off spending (paid from savings or a plan) don’t use the allowance.`));
+}
+function spentDetails(w) {
+  return h('details', { class: 'workings' }, h('summary', null, 'How this is worked out'),
+    w.rows.map((r) => workRow(`${r.bucket} (budget ${formatPence(r.budget)})`, r.spent, { cls: r.spent > r.budget ? 'over' : '' })),
+    w.rows.length ? workRow(`Spent against budgets (of ${formatPence(w.budgetTotal)})`, w.spentBudgeted, { strong: true }) : null,
+    w.unbudgetedRows.map((r) => workRow(`No budget: ${r.bucket}`, r.spent)),
+    w.unbudgeted !== w.unbudgetedRows.reduce((a, r) => a + r.spent, 0) ? workRow('Paid back to you (no bucket)', w.unbudgeted - w.unbudgetedRows.reduce((a, r) => a + r.spent, 0)) : null,
+    w.fromSavings ? workRow('One-off, paid from savings or a plan', w.fromSavings) : null,
+    workRow('All spending this cycle', w.totalSpent, { strong: true }));
 }
 
 const metric = (label, tag, value, ...rest) => h('div', { class: 'metric' }, h('p', { class: 'm-label' }, label, tag ? kindTag(tag) : null), h('div', { class: 'm-value' }, value), ...rest);
@@ -103,13 +126,15 @@ export function overviewView(ctx, c, { finished = false, actions = [], notice = 
       h('div', { class: 'pos-figure display' }, money(safe.total)),
       h('p', { class: 'pos-sub' }, `${formatPence(safe.perDay)} a day for ${safe.daysLeft} day${safe.daysLeft === 1 ? '' : 's'}`, safe.short ? h('span', { class: 'over' }, ` · ${pounds(safe.short)} past safe`) : null),
       allowanceSum(safe),
+      allowanceDetails(allowanceWorkings(st)),
       cashLine(f.cash, safe, ctx.inboxCount || 0));
   const spentMetric = budgetTotal
     ? metric('Spent vs budget', 'actual', [h('span', { class: 'fig' }, pounds(spentBudgeted)), h('span', { class: 'm-of' }, ` / ${pounds(budgetTotal)}`)],
       bar(spentBudgeted / budgetTotal, { tick: finished ? null : today / c.totalDays, over: spentBudgeted > budgetTotal, label: `${pounds(spentBudgeted)} of ${pounds(budgetTotal)}` }),
       h('p', { class: 'm-sub' }, lastAtToday !== null ? [delta(spentBudgeted - lastAtToday), finished ? ' last cycle' : ' at this point last cycle'] : `All spending ${pounds(s.totalSpent)}`),
-      unbudgeted > 0 || s.fromSavings ? h('p', { class: 'm-sub' }, `All spending ${pounds(s.totalSpent)}: ${[unbudgeted > 0 ? `${pounds(unbudgeted)} unbudgeted` : null, s.fromSavings ? `${pounds(s.fromSavings)} from savings` : null].filter(Boolean).join(', ')}`) : null)
-    : metric('Spent this cycle', 'actual', h('span', { class: 'fig' }, pounds(s.totalSpent)), h('p', { class: 'm-sub' }, 'No budgets set. ', h('a', { href: '#plan' }, 'Set them')));
+      unbudgeted > 0 || s.fromSavings ? h('p', { class: 'm-sub' }, `All spending ${pounds(s.totalSpent)}: ${[unbudgeted > 0 ? `${pounds(unbudgeted)} unbudgeted` : null, s.fromSavings ? `${pounds(s.fromSavings)} from savings` : null].filter(Boolean).join(', ')}`) : null,
+      spentDetails(spentWorkings(st)))
+    : metric('Spent this cycle', 'actual', h('span', { class: 'fig' }, pounds(s.totalSpent)), h('p', { class: 'm-sub' }, 'No budgets set. ', h('a', { href: '#plan' }, 'Set them')), spentDetails(spentWorkings(st)));
   const putAway = s.saved + s.invested;
   const plannedAway = f.plannedOf('saved') + f.plannedOf('invested');
   const savedMetric = metric('Saved and invested', 'actual', h('span', { class: 'fig' }, signed(putAway)),
