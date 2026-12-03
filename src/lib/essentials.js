@@ -33,13 +33,15 @@ export function creditSummary(account, snapshots, txs, today, info = {}) {
 // fund_id), so it still counts in total spending and on its real account, keeps its shop and category, and
 // isn't taken from the cycle's budgets. The money moved in for it (a transfer) is never income or saving.
 // info (settings.extra.oneoff[fund.id]): { allocated_pence, earmarked_pence }
-export function planSummary(fund, txs, info = {}) {
+// splits: { txId: pence } others owe you for a purchase. As everywhere else, only your share is your spending.
+export function planSummary(fund, txs, info = {}, splits = {}) {
   const lines = txs.filter((t) => t.fund_id === fund.id && t.from_savings && t.kind === 'spend' && counted(t));
-  const spent = lines.reduce((a, t) => a - t.amount_pence, 0);
+  const shareOf = (t) => -t.amount_pence - Math.min(splits[t.id] || 0, -t.amount_pence);
+  const spent = lines.reduce((a, t) => a + shareOf(t), 0);
   const allocated = info.allocated_pence || 0;
   const earmarked = Math.max(0, info.earmarked_pence || 0);
   const left = allocated - spent - earmarked;
-  return { allocated, spent, earmarked, left, over: left < 0 ? -left : 0, count: lines.length, lines };
+  return { allocated, spent, earmarked, left, over: left < 0 ? -left : 0, count: lines.length, lines, shareOf };
 }
 
 // ---------------------------------------------------------------- the two Overview tiles, worked out

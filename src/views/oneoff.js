@@ -20,7 +20,7 @@ export function oneOffCard(ctx, rerender) {
 
   const planCard = (f) => {
     const info = all[f.id];
-    const p = planSummary(f, ctx.transactions, info);
+    const p = planSummary(f, ctx.transactions, info, ctx.splitMap);
     const amt = h('input', { class: 'input money', inputmode: 'decimal', value: (p.allocated / 100).toFixed(2), 'aria-label': `${f.name}: amount allocated` });
     const ear = h('input', { class: 'input money', inputmode: 'decimal', value: (p.earmarked / 100).toFixed(2), 'aria-label': `${f.name}: earmarked for future gifts` });
     const save = h('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -45,7 +45,7 @@ export function oneOffCard(ctx, rerender) {
       h('div', { class: 'edit-grid' }, pick, add),
       p.lines.length ? h('div', { class: 'acct-lines' }, [...p.lines].sort((x, y) => y.date.localeCompare(x.date)).map((t) => h('div', { class: 'acct-line' },
         h('span', null, h('span', { style: { fontWeight: 500 } }, t.raw_description), h('br'), h('span', { class: 'muted small' }, `${shortDay(t.date)}${t.category ? ` · ${t.category}` : ''} · ${t.accountName || ''}`)),
-        h('span', { class: 'r' }, formatPence(-t.amount_pence), ' ', h('button', { class: 'linkbtn', type: 'button', 'aria-label': `Remove ${t.raw_description} from ${f.name}`, onclick: (e) => assign(t, null, e.currentTarget) }, 'Remove'))))) : h('p', { class: 'muted small' }, 'No purchases assigned yet.'));
+        h('span', { class: 'r' }, formatPence(p.shareOf(t)), p.shareOf(t) !== -t.amount_pence ? h('span', { class: 'muted small' }, ` your share of ${formatPence(-t.amount_pence)}`) : null, ' ', h('button', { class: 'linkbtn', type: 'button', 'aria-label': `Remove ${t.raw_description} from ${f.name}`, onclick: (e) => assign(t, null, e.currentTarget) }, 'Remove'))))) : h('p', { class: 'muted small' }, 'No purchases assigned yet.'));
   };
 
   // ---- a new plan

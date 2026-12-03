@@ -105,3 +105,36 @@ test('the two Overview tiles open to show workings that add up to the headline',
   await expect(spent).toContainText('No budget: Fuel£90.00');
   await expect(spent.locator('.work-row.strong').last()).toContainText('£130.00');
 });
+
+test('assigning a split purchase changes only “paid for by”: the purchase, its IOU and balances are untouched', async ({ page }) => {
+  const buy = '68000000-0000-4000-8000-000000000021';
+  const pal = '78000000-0000-4000-8000-000000000021';
+  await seed({
+    transactions: [{ id: buy, account_id: IDS.bank, date: today, amount_pence: -10000, raw_description: 'Test Gift Shop', kind: 'spend', category_id: IDS.catGifts, status: 'reviewed', source: 'manual', fingerprint: `manual|${buy}` }],
+    people: [{ id: pal, name: 'Test Pal' }],
+    splits: [{ transaction_id: buy, person_id: pal, amount_pence: 6000 }],
+  });
+  await signIn(page);
+  const before = await fakeState();
+  await page.goto('/#goals');
+  await v(page, 'Plan name').fill('Test Plan');
+  await v(page, 'Amount for the plan').fill('1000');
+  await page.getByRole('button', { name: 'Create plan' }).click();
+  const plan = page.locator('.oneoff[aria-label="Test Plan"]');
+  // Making the plan creates no money: no transaction, no balance.
+  let now = await fakeState();
+  expect(now.transactions).toEqual(before.transactions);
+  expect(now.balance_snapshots).toEqual(before.balance_snapshots);
+  await plan.getByLabel('Purchase to assign to Test Plan').selectOption({ index: 1 });
+  await plan.getByRole('button', { name: 'Assign to plan' }).click();
+  await expect(plan).toContainText('Spent (assigned)£40.00');
+  await expect(plan).toContainText('your share of £100.00');
+  now = await fakeState();
+  const strip = ({ from_savings, fund_id, updated_at, ...rest }) => rest;
+  expect(now.transactions.map(strip)).toEqual(before.transactions.map(strip));
+  expect(now.splits).toEqual(before.splits);
+  await page.goto('/#people');
+  await expect(page.locator('section[aria-label="Test Pal"]')).toContainText('£60.00');
+  await page.goto(`/#account/${IDS.bank}`);
+  await expect(page.locator('.acct-head .pos-figure')).toHaveText('£1,900.00');
+});

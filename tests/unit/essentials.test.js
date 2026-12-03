@@ -75,6 +75,13 @@ describe('a one-off spending plan (Christmas & Black Friday)', () => {
     expect(s.saved).toBe(0); // nor a second saving
     expect(allBalances([bank, isa], snaps, txs, '2026-12-01').find((r) => r.account.id === 'bank').value).toBe(50000 + 100000 - 16528);
   });
+  it('a reimbursable purchase counts only your share, the same as the app’s own totals', () => {
+    const splits = { gift: 3000 }; // someone owes £30 of the £45
+    const p = planSummary(fund, txs, { allocated_pence: 100000 }, splits);
+    expect(p.spent).toBe(10828 + 1500);
+    expect(p.spent).toBe(summarise(txs, splits).fromSavings);
+    expect(planSummary(fund, txs, { allocated_pence: 100000 }, { gift: 4500 }).spent).toBe(10828); // all of it owed back
+  });
   it('overspending the plan is shown, not hidden', () => {
     expect(planSummary(fund, txs, { allocated_pence: 10000 })).toMatchObject({ left: -5328, over: 5328 });
   });
